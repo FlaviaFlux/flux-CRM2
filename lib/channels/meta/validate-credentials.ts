@@ -108,10 +108,21 @@ async function numeroPertenceAWaba(input: {
     };
 
     if (!res.ok || body.error) {
+      const bruto = body.error?.message ?? "";
+      // "(#100) Tried accessing nonexisting field (phone_numbers)": o objeto com este
+      // id existe e o token o enxerga, mas ele NÃO expõe a aresta `phone_numbers`
+      // (contas na estrutura WAME/legada, ou id de outro tipo de objeto). Aqui a
+      // checagem de pertencimento é impossível, não negativa: o número já respondeu
+      // à credencial na chamada anterior, e recusar travaria quem tem o par certo.
+      // Perde-se só a detecção de par trocado — o registro do webhook, logo depois,
+      // reporta se o id não é uma WABA de verdade (estado não fatal, com motivo).
+      if (/nonexisting field \(phone_numbers\)/i.test(bruto)) {
+        return { ok: true };
+      }
       return {
         ok: false,
         motivo:
-          body.error?.error_data?.details ?? body.error?.message ?? `a Meta respondeu http_${res.status} ao listar os números da WABA`,
+          body.error?.error_data?.details ?? (bruto || `a Meta respondeu http_${res.status} ao listar os números da WABA`),
       };
     }
 

@@ -478,6 +478,24 @@ describe("validateMetaCredentials com wabaId — o par número/WABA (fonte real)
     expect((desfecho as { ok: false; motivo: string }).motivo).toContain("não devolveu nenhum número");
   });
 
+  it("id sem a aresta phone_numbers (#100) não bloqueia: pertencimento inverificável, número já validado", async () => {
+    stubMeta({
+      numero: { status: 200, body: credencialOk },
+      waba: {
+        status: 400,
+        body: { error: { code: 100, message: "(#100) Tried accessing nonexisting field (phone_numbers) on node type (WhatsAppBusinessAccount)" } },
+      },
+    });
+
+    const desfecho = await (await real())({
+      phoneNumberId: NUMERO,
+      token: "x".repeat(30),
+      wabaId: WABA,
+    });
+
+    expect(desfecho.ok).toBe(true);
+  });
+
   it("sem wabaId não há segunda chamada — quem só quer saber se a credencial presta não paga por ela", async () => {
     const chamadas = stubMeta({ numero: { status: 200, body: credencialOk } });
 
