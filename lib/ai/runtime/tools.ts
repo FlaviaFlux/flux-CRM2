@@ -29,7 +29,10 @@ import {
 import type { ServidorMcpExternoMontado } from "@/lib/mcp/servidor-externo/carregar";
 import type { ServidorDoAgenteNoTurno } from "@/lib/mcp/servidor-externo/do-agente/carregar";
 import { escolhasDoServidor, escolhasRemotas } from "@/lib/mcp/servidor-externo/ids";
-import { marcarLeituraRemota } from "@/lib/mcp/servidor-externo/leitura-remota";
+import {
+  marcarEscritaRemotaLiberada,
+  marcarLeituraRemota,
+} from "@/lib/mcp/servidor-externo/leitura-remota";
 import { resumirArgumentosDaEscrita } from "@/lib/mcp/servidor-externo/auditoria-da-escrita";
 import { recusaDaEscritaNaoLiberada } from "@/lib/mcp/servidor-externo/escrita-liberada";
 import { catalogEntry, deCapacidadeDesligada, deModuloDesligado } from "@/lib/mcp/tools/catalog";
@@ -940,7 +943,12 @@ export function pickToolsFromMcp(input: PickToolsInput): Record<string, Tool> {
         if (input.remotasSoLeitura && def.category !== "read") continue;
         const montada = wrapMcpTool(def, entradaDaRemota, executarEscrita);
         // A prévia libera só a remota marcada aqui (ver `leitura-remota.ts`).
-        result[def.name] = def.category === "read" ? marcarLeituraRemota(montada) : montada;
+        result[def.name] =
+          def.category === "read"
+            ? marcarLeituraRemota(montada)
+            : def.remotoExterno?.escritaLiberada === true
+              ? marcarEscritaRemotaLiberada(montada)
+              : montada;
         if (def.category === "read") input.leiturasRemotas?.add(def.name);
       }
     }
@@ -977,7 +985,12 @@ export function pickToolsFromMcp(input: PickToolsInput): Record<string, Tool> {
         // `tool_ids` E `somenteLeitura` capturado por `declarouSomenteLeitura`
         // — `readOnlyHint === true` exato). Sem as duas, a definição sai
         // `write` e NÃO recebe a marca: a prévia continua recusando.
-        result[def.name] = def.category === "read" ? marcarLeituraRemota(montada) : montada;
+        result[def.name] =
+          def.category === "read"
+            ? marcarLeituraRemota(montada)
+            : def.remotoExterno?.escritaLiberada === true
+              ? marcarEscritaRemotaLiberada(montada)
+              : montada;
         // #4881 — a MESMA evidência da remota da organização: sem esta linha o
         // `mcp.leiturasRemotas.has(name)` do turno era falso para o servidor do
         // agente, `registrarLeituraRemota` nunca rodava, e a conferência de
