@@ -99,7 +99,16 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
   // segredo nenhum configurado a verificação devolve `false` e a entrega morre em
   // 401 — que é o desfecho de hoje, e não um 500.
   const { appSecret } = await appDaMeta();
-  if (!verifyMetaSignature(rawBody, req.headers.get("x-hub-signature-256"), appSecret ?? "")) {
+  const assinaturaOk = verifyMetaSignature(rawBody, req.headers.get("x-hub-signature-256"), appSecret ?? "");
+  // Rastro de CHEGADA, sem conteúdo: só se a assinatura conferiu e se há segredo.
+  // Responde "a Meta está entregando?" quando o proxy não registra acessos.
+  logger.info("[meta.webhook] POST recebido", {
+    request_id: requestId,
+    assinatura_ok: assinaturaOk,
+    tem_segredo: Boolean(appSecret),
+    tamanho: rawBody.length,
+  });
+  if (!assinaturaOk) {
     return fail("unauthorized", "invalid_signature", 401, { requestId });
   }
 
@@ -177,6 +186,16 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
   }
 
   const eventos = parseMetaWebhook(leitura.envelope);
+  // Só ids de conta/número e o tipo — nunca telefone de cliente nem texto.
+  logger.info("[meta.webhook] eventos lidos", {
+    request_id: requestId,
+    waba_da_conexao: session.wabaId ?? null,
+    eventos: eventos.map((e) => ({
+      kind: e.kind,
+      waba: e.wabaId ?? null,
+      phone_number_id: "phoneNumberId" in e ? (e.phoneNumberId ?? null) : null,
+    })),
+  });
   const now = new Date().toISOString();
   /**
    * Desfecho de cada ingestão. Existe porque a versão anterior fazia
