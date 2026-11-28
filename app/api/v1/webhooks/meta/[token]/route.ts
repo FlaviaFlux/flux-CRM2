@@ -199,7 +199,20 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
   for (const e of eventos) {
     // O evento chega carimbado com a WABA; se não for a desta sessão, ignoramos.
     // Confiar no `entry.id` para escolher a org seria aceitar o corpo como fonte.
-    if (session.wabaId && e.wabaId && e.wabaId !== session.wabaId) continue;
+    if (session.wabaId && e.wabaId && e.wabaId !== session.wabaId) {
+      // Descarte com 200 (a Meta reentregaria), mas NUNCA mudo: conta gravada
+      // diferente da que a Meta usa em `entry.id` faz o canal parecer conectado e
+      // não receber nada. Os ids vão ao log e ao `outcomes` da resposta, que o
+      // painel da Meta mostra em cada entrega. São ids de conta, não segredos.
+      desfechos.push(`waba_divergente:${e.wabaId}`);
+      logger.warn("[meta.webhook] evento descartado: WABA do evento difere da WABA da conexão", {
+        request_id: requestId,
+        waba_do_evento: e.wabaId,
+        waba_da_conexao: session.wabaId,
+        kind: e.kind,
+      });
+      continue;
+    }
 
     if (e.kind === "inbound_message") {
       // A metade que faltava: mensagem do contato vira linha no inbox, move lead,

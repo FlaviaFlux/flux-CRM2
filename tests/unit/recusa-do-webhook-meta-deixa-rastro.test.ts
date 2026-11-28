@@ -292,6 +292,24 @@ describe("(d) sucesso continua sucesso", () => {
   });
 });
 
+describe("(d2) evento de outra WABA é descartado, mas não em silêncio", () => {
+  it("200, nada ingerido, e o outcome nomeia a WABA do evento", async () => {
+    const { readFileSync } = await import("node:fs");
+    const reais = JSON.parse(
+      readFileSync("tests/fixtures/meta/inbound-webhooks.json", "utf8"),
+    ) as Array<{ entry: Array<{ id: string }> }>;
+    const corpo = structuredClone(reais[0]!);
+    corpo.entry[0]!.id = "999000999000999"; // diferente da WABA da sessão
+
+    const res = await POST(assinado(corpo), ctx);
+    const json = (await res.json()) as { outcomes: string[] };
+
+    expect(res.status).toBe(200);
+    expect(ingeridos).toHaveLength(0);
+    expect(json.outcomes).toContain("waba_divergente:999000999000999");
+  });
+});
+
 describe("(e) o GET de verificação continua intocado", () => {
   const pedidoGet = (params: Record<string, string>) =>
     ({
