@@ -28,7 +28,7 @@ import { camadaLigada, lerCamadasDaOrg } from '../guardrails/camadas-da-org';
 import { loadDisclosureTemplate, countPriorAcceptedSends } from '../guardrails/disclosure/template';
 import { DEFAULT_CHANNEL_PROVIDER } from '@/lib/channels/capabilities';
 import { getToolByName } from '@/lib/mcp/tools';
-import { ehLeituraRemota } from '@/lib/mcp/servidor-externo/leitura-remota';
+import { ehEscritaRemotaLiberada, ehLeituraRemota } from '@/lib/mcp/servidor-externo/leitura-remota';
 import type { Logger } from '../obs/logger';
 import type { Citation } from '@/lib/ai/citations/types';
 import type { FotosPreparadas, MidiaPreparada } from './fotos-do-produto';
@@ -671,6 +671,12 @@ export function applyPreviewPolicy(
               };
             if (
               catalog ||
+              // Escrita de servidor MCP externo que o administrador LIBEROU por
+              // nome (#4445): na prévia vira proposta, como as nativas — nada é
+              // executado. Só a que `pickToolsFromMcp` marcou (ver
+              // `leitura-remota.ts`); nome igual ao catálogo ou cópia do objeto
+              // seguem recusados.
+              ehEscritaRemotaLiberada(definition) ||
               [
                 'send_template',
                 'update_lead_state',

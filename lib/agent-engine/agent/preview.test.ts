@@ -14,7 +14,10 @@ import {
 import { renderNotesIndexBlock } from './lead-notes';
 import { countPayloadTokens } from '@/lib/ai/estimativa-de-tokens';
 import { evaluateBeforeSend, type GateContext } from '../guardrails/before-send';
-import { marcarLeituraRemota } from '@/lib/mcp/servidor-externo/leitura-remota';
+import {
+  marcarEscritaRemotaLiberada,
+  marcarLeituraRemota,
+} from '@/lib/mcp/servidor-externo/leitura-remota';
 import { PACING_DEFAULTS } from '../pacing/defaults';
 import { SPINNING_DEFAULTS } from '../spinning/defaults';
 const gate = (): GateContext => ({
@@ -143,6 +146,36 @@ describe('preview policy shares gates and contains side effects', () => {
     expect(p.result.impediments.map((i) => i.message)).toEqual([
       'cancelar_pedido',
       'hidden_mutation',
+    ]);
+  });
+  it('turns a LIBERATED remote MCP write into a proposal and never runs it', async () => {
+    // O administrador liberou `criar_reserva` por nome (#4445). Na prévia (Testar e
+    // rascunho do modo assistido) ela vira proposta, como as nativas: nada executa.
+    // A marca é do OBJETO — escrita não liberada e cópia da marcada seguem recusadas.
+    const p = preview(),
+      liberada = vi.fn(),
+      naoLiberada = vi.fn(),
+      marcada = marcarEscritaRemotaLiberada(definition(liberada));
+    const tools = applyPreviewPolicy(
+      {
+        criar_reserva: marcada,
+        cancelar_reserva: definition(naoLiberada),
+        copia_da_marcada: { ...marcada },
+      },
+      p,
+      gate(),
+      () => [],
+    );
+    const r = await execute(tools, 'criar_reserva', { hospede: 'Ana' });
+    await execute(tools, 'cancelar_reserva');
+    await execute(tools, 'copia_da_marcada');
+    expect(r).toMatchObject({ ok: true, status: 'proposal_only' });
+    expect(p.result.proposals).toEqual([{ tool: 'criar_reserva', arguments: { hospede: 'Ana' } }]);
+    expect(liberada).not.toHaveBeenCalled();
+    expect(naoLiberada).not.toHaveBeenCalled();
+    expect(p.result.impediments.map((i) => i.message)).toEqual([
+      'cancelar_reserva',
+      'copia_da_marcada',
     ]);
   });
   it('does not mutate the original gate context when disclosure amends a body', () => {

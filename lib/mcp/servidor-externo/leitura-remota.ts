@@ -25,3 +25,28 @@ export function marcarLeituraRemota<T extends object>(ferramenta: T): T {
 export function ehLeituraRemota(ferramenta: unknown): boolean {
   return typeof ferramenta === "object" && ferramenta !== null && leituras.has(ferramenta);
 }
+
+/**
+ * ESCRITA remota LIBERADA pelo administrador (#4445) — a mesma marca por
+ * identidade, para a prévia.
+ *
+ * A prévia nunca EXECUTA escrita: ela registra uma proposta (como faz com as
+ * nativas) e devolve "nada foi executado". Sem esta marca, uma escrita remota
+ * que o administrador liberou em "Ferramentas de escrita liberadas" caía em
+ * `unknown_preview_tool` no Testar, e o agente concluía que não conseguia
+ * reservar e passava para a pessoa — o oposto do que a produção faz.
+ *
+ * A marca só entra quando a definição saiu com `remotoExterno.escritaLiberada`
+ * verdadeiro (nome liberado POR conexão, sem curinga). Escrita NÃO liberada, ou
+ * cópia do objeto, continua recusada.
+ */
+const escritasLiberadas = new WeakSet<object>();
+
+export function marcarEscritaRemotaLiberada<T extends object>(ferramenta: T): T {
+  escritasLiberadas.add(ferramenta);
+  return ferramenta;
+}
+
+export function ehEscritaRemotaLiberada(ferramenta: unknown): boolean {
+  return typeof ferramenta === "object" && ferramenta !== null && escritasLiberadas.has(ferramenta);
+}
