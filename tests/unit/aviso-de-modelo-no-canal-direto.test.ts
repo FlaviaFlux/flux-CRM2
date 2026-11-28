@@ -337,7 +337,8 @@ describe("o aviso na Central, pelo webhook do canal oficial direto", () => {
     const r = await entregar(corpoDoModelo({ evento: "REJECTED", waba: "OUTRA_WABA" }));
 
     expect(r.status).toBe(200);
-    expect(r.body.outcomes).toEqual([]);
+    // O descarte deixa rastro (outcome nomeia a WABA do evento), mas não escreve nada.
+    expect(r.body.outcomes).toEqual(["waba_divergente:OUTRA_WABA"]);
     expect(banco.avisos).toHaveLength(0);
     expect(banco.patches).toHaveLength(0);
   });
