@@ -20,12 +20,14 @@
  * "simplifica" os dois ramos de volta para uma mensagem só; sem o primeiro,
  * alguém troca tudo por `template_padrao` e passa a acusar de configuração o
  * link que de fato expirou.
+ *
+ * Quem LÊ a tela é o cliente, que não configura servidor: o aviso diz o que ele
+ * pode fazer, e o diagnóstico (`formato: "code"`) fica no audit log, para quem
+ * administra.
  */
-import fs from "node:fs";
-import path from "node:path";
-
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import { audit } from "@/lib/audit";
 import { createClient } from "@/lib/supabase/server";
@@ -34,7 +36,12 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => undefined) }));
 vi.mock("@/lib/auth/provision", () => ({ ensureTenantForUser: vi.fn(async () => undefined) }));
 vi.mock("@/lib/env", () => ({ env: { NEXT_PUBLIC_APP_URL: "https://crm.exemplo.com.br" } }));
+vi.mock("@/lib/i18n/idiomaAnonimo", () => ({ idiomaDoVisitante: vi.fn(async () => "pt-BR") }));
+vi.mock("@/lib/branding/saida", () => ({ marcaDaSaida: vi.fn(async () => ({ nome: "Marca" })) }));
+vi.mock("@/components/auth/LoginForm", () => ({ LoginForm: () => null }));
+vi.mock("@/components/auth/EntrarComGoogle", () => ({ EntrarComGoogle: () => null }));
 
+import LoginPage from "@/app/(public)/login/page";
 import { GET, POST } from "@/app/auth/confirm/route";
 
 type Resultado = { data: { user: unknown }; error: { message: string } | null };
@@ -124,16 +131,17 @@ describe("/auth/confirm nomeia a causa da recusa", () => {
     );
   });
 
-  it("a tela do login tem texto para o código novo — senão a recusa fica muda", () => {
-    // Sem este caso, `?error=template_padrao` chegaria a uma página que só
-    // conhece `link_invalido` e `provisionamento`: nenhum aviso renderiza, e o
-    // usuário vê a tela de login limpa, como se nada tivesse acontecido.
-    // É o modo de falha mais silencioso possível — pior que a mensagem errada.
-    const fonte = fs.readFileSync(
-      path.join(process.cwd(), "app/(public)/login/page.tsx"),
-      "utf8",
+  it("a tela do login avisa quem tentou entrar, sem despejar instrução de servidor", async () => {
+    // Sem o aviso, `?error=template_padrao` mostraria a tela de login limpa, como
+    // se nada tivesse acontecido. E o aviso é para o cliente: nome de script, de
+    // variável ou de fornecedor não diz a ele o que fazer.
+    supabaseQue(RECUSA);
+    const html = renderToStaticMarkup(
+      await LoginPage({ searchParams: Promise.resolve({ error: "template_padrao" }) }),
     );
-    expect(fonte).toContain('error === "template_padrao"');
-    expect(fonte).toContain("marca-emails.sh");
+    expect(html).toContain(
+      "Não foi possível concluir o acesso por este link. Fale com quem administra o sistema para liberar sua entrada.",
+    );
+    expect(html).not.toMatch(/Supabase|marca-emails|GOTRUE|email-templates/);
   });
 });
