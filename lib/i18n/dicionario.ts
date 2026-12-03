@@ -11666,16 +11666,11 @@ export const DICIONARIO: Traducoes = {
   },
   "503 — Em manutenção": { es: "503 — En mantenimiento" },
   "Voltamos em alguns minutos.": { es: "Volvemos en unos minutos." },
-  // A recusa por modelo padrão passou a nomear as DUAS topologias: na nuvem o
-  // conserto é o script; num Supabase próprio ele não tem Management API para
-  // usar, e o caminho são as rotas do app.
-  "Este link veio do modelo de e-mail padrão do Supabase, que não fecha o acesso nesta instalação — pedir outro link não resolve. Quem administra o sistema precisa configurar os modelos de e-mail: na nuvem do Supabase, com ":
+  // A recusa por modelo padrão é lida por quem tentou entrar: diz o que fazer,
+  // sem nome de script nem de variável de servidor.
+  "Não foi possível concluir o acesso por este link. Fale com quem administra o sistema para liberar sua entrada.":
     {
-      es: "Este enlace se generó con la plantilla de correo predeterminada de Supabase, que en esta instalación no protege el acceso. Pedir otro enlace no lo soluciona. Quien administra el sistema debe configurar las plantillas de correo: en la nube de Supabase, con ",
-    },
-  "; num Supabase próprio, apontando GOTRUE_MAILER_TEMPLATES_* para as rotas /email-templates/ do app.":
-    {
-      es: "; en un Supabase propio, apuntando GOTRUE_MAILER_TEMPLATES_* a las rutas /email-templates/ de la app.",
+      es: "No se pudo completar el acceso con este enlace. Habla con quien administra el sistema para que habilite tu ingreso.",
     },
   "Conta suspensa": { es: "Cuenta suspendida" },
   // Tela irmã de `/account-suspended`: quem TINHA acesso e não tem mais.

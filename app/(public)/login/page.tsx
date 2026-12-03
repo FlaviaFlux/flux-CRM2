@@ -81,17 +81,17 @@ export default async function LoginPage({
           )}
         </div>
       )}
+      {/* O link veio no modelo padrão do provedor de e-mail, e pedir outro não
+          resolve. Quem lê aqui é quem tentou entrar: a causa (`formato: "code"`)
+          fica no audit log, e o conserto é gravar os modelos de e-mail da
+          instalação (`hostgator-setup-kit/marca-emails.sh`). */}
       {error === "template_padrao" && (
         <div
           className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
           role="alert"
         >
           {t(
-            "Este link veio do modelo de e-mail padrão do Supabase, que não fecha o acesso nesta instalação — pedir outro link não resolve. Quem administra o sistema precisa configurar os modelos de e-mail: na nuvem do Supabase, com ",
-          )}
-          <code>marca-emails.sh</code>
-          {t(
-            "; num Supabase próprio, apontando GOTRUE_MAILER_TEMPLATES_* para as rotas /email-templates/ do app.",
+            "Não foi possível concluir o acesso por este link. Fale com quem administra o sistema para liberar sua entrada.",
           )}
         </div>
       )}
