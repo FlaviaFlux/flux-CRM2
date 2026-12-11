@@ -109,7 +109,12 @@ import { nomeDoContato } from "@/lib/contacts/rotulo-do-contato";
 import { nomesDosAtendentes } from "@/lib/users/nome-do-atendente";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { enderecoDaUltimaRecebida } from "@/lib/channels/endereco-da-ultima-recebida";
+import { anotarDefeitoDoEnvio, defeitoDoNumero } from "@/lib/channels/health";
 import type { Message } from "@/lib/types/messaging";
+import { jidsDeMencao, participanteDoJid } from "@/lib/grupos/mencao-no-envio";
+import { rotularParticipantes } from "@/lib/grupos/rotulos-de-participantes";
+import { CHAVE_DAS_MENCOES, textoComMencoesResolvidas } from "@/lib/messaging/mencoes-de-grupo";
+import type { RemetenteDeGrupo } from "@/lib/messaging/remetente-de-grupo";
 
 type SB = SupabaseClient;
 
@@ -1223,6 +1228,24 @@ export async function sendMessageHandler(
     citada = alvo as { id: string; external_id: string | null };
   }
 
+  // ─── A menção em grupo (#5879) ─────────────────────────────────────────────
+  //
+  // Só em GRUPO e só em TEXTO: é o único caminho do transporte que leva
+  // `mentions`, e fora dele a lista é ignorada — nunca motivo de recusa (a
+  // menção é enfeite, como a citação). JID malformado já foi barrado no schema;
+  // `jidsDeMencao` só tira repetição. O nome de cada um é resolvido AQUI, pela
+  // mesma régua da menção recebida (`rotularParticipantes`), para a bolha da
+  // enviada e a da recebida mostrarem o mesmo nome para a mesma pessoa.
+  const jidsMencionados = c.is_group && input.type === "text" ? jidsDeMencao(input.mentions) : [];
+  const mencoesDoEnvio: RemetenteDeGrupo[] =
+    jidsMencionados.length > 0
+      ? await rotularParticipantes(
+          supabase,
+          ctx.organization_id,
+          jidsMencionados.map(participanteDoJid).filter((m): m is RemetenteDeGrupo => m !== null),
+        )
+      : [];
+
   // ─── "Em nome de" (#1613): o CTX é a única porta ───────────────────────────
   //
   // O campo existe no input — quem o envia o declara —, mas gravar autoria é
@@ -1308,6 +1331,10 @@ export async function sendMessageHandler(
     // A classificação institucional também é carimbada só pelo servidor após
     // validação do escopo `messages:institutional`: cliente HTTP não pode forjar.
     [CHAVE_DO_MODO_DE_ENVIO]: _modoDeEnvioDoCliente,
+    // As menções são do SERVIDOR (#5879): gravadas a partir de `input.mentions`
+    // já validado. Uma lista forjada no `metadata` desenharia na bolha um nome
+    // que o WhatsApp nunca notificou.
+    [CHAVE_DAS_MENCOES]: _mencoesDoCliente,
     ...metadataDeEntrada
   } = input.metadata ?? {};
   // O nome que a PESSOA deu ao arquivo (#4457). O caminho no bucket nasce
@@ -1385,6 +1412,9 @@ export async function sendMessageHandler(
       // não escolhe como a própria chamada aparece na conversa.
       ...(nomeDaIntegracao ? { [CHAVE_DO_NOME_DA_INTEGRACAO]: nomeDaIntegracao } : {}),
       ...(ehInstitucional ? { [CHAVE_DO_MODO_DE_ENVIO]: MODO_DE_ENVIO_INSTITUCIONAL } : {}),
+      // O MESMO formato da menção recebida (`lib/messaging/mencoes-de-grupo.ts`):
+      // a bolha resolve as duas pela mesma função, sem caminho novo (#5879).
+      ...(mencoesDoEnvio.length > 0 ? { [CHAVE_DAS_MENCOES]: mencoesDoEnvio } : {}),
       ...(botoesDoModeloEnviado.length > 0 ? { [CHAVE_DOS_BOTOES_DO_MODELO]: botoesDoModeloEnviado } : {}),
       // Os dois nomes viajam GRAVADOS porque o balão não faz join: "Fulano ·
       // via {token}" é desenhado da própria linha. Vêm DEPOIS de
@@ -1837,6 +1867,7 @@ export async function sendMessageHandler(
           kind: input.type,
           body: corpoDoCanal(input.body ?? "") ?? "",
           replyToExternalId: citada?.external_id ?? null,
+          ...(jidsMencionados.length > 0 ? { mentions: jidsMencionados } : {}),
           ...lidas,
         }));
       }
@@ -2009,6 +2040,34 @@ export async function sendMessageHandler(
         msg.startsWith("storage_sign_failed") ? "storage_sign_failed" : adapter.codes.sendFailed,
       );
 
+      // ─── O envio recusado por RESTRIÇÃO DO NÚMERO (#5891) ────────────────
+      //
+      // 463 (contatos novos bloqueados) e 475 (cota de contatos novos
+      // esgotada) chegam aqui já nomeados pelo adapter (`envio_restrito_463` /
+      // `_475`). O que a equipe precisa saber não cabe na bolha da mensagem: é
+      // o ESTADO da conexão, que segue `WORKING` — e é isso que a varredura
+      // gravaria no próximo ciclo. Gravar agora evita que a tela siga dizendo
+      // "conectado, tudo certo" enquanto todo contato novo falha.
+      //
+      // Nada de bloquear o canal aqui: quem já está na conversa continua sendo
+      // respondido (é o que o WhatsApp permite durante a restrição), e o
+      // desfecho da mensagem segue o de sempre — `failed`, permanente.
+      if (c.channel_session_id && defeitoDoNumero(code)) {
+        await anotarDefeitoDoEnvio(createAdminClient(), {
+          organizationId: ctx.organization_id,
+          channelSessionId: c.channel_session_id,
+          detalhe: code,
+          ...(ctx.idioma ? { idioma: ctx.idioma } : {}),
+        }).catch((erro: unknown) => {
+          // Anotar o motivo é diagnóstico: não pode trocar o desfecho do envio.
+          logger.warn("messages.send.defeito_do_numero_nao_anotado", {
+            organization_id: ctx.organization_id,
+            channel_session_id: c.channel_session_id,
+            motivo: erro instanceof Error ? erro.message : "erro_desconhecido",
+          });
+        });
+      }
+
       // Falta de CREDENCIAL não é falha desta mensagem: é canal ainda não
       // conectado, e o desfecho certo é `queued` — a mesma coisa que o ramo de
       // `!isConfigured()` acima grava. Marcar `failed` mandaria o follow-up
@@ -2126,7 +2185,12 @@ export async function sendMessageHandler(
     last_outbound_at: now,
     last_message_at: now,
     last_message_preview: previewFrom({
-      body: input.body,
+      // A lista da Inbox mostra o NOME, não `@<lid>` — a mesma correção que a
+      // ingestão de grupo faz na recebida (#3566), agora na enviada (#5879).
+      body:
+        mencoesDoEnvio.length > 0
+          ? textoComMencoesResolvidas(input.body ?? null, mencoesDoEnvio) ?? undefined
+          : input.body,
       media_url: input.media_url,
       media_storage_path: input.media_storage_path,
       type: input.type,
@@ -2141,6 +2205,9 @@ export async function sendMessageHandler(
     // a conversa contando a espera que a própria resposta acabou de encerrar.
     awaiting_since: c.last_inbound_at,
   };
+  // #5925 (a) — a janela de 5 min de quem NÃO é o dono é gravada à parte, com
+  // condição (ver abaixo do UPDATE principal).
+  let silencioDeQuemNaoEDono: string | undefined;
   // Resposta humana pela TELA ou envio EM NOME DE uma pessoa (#3421): as duas
   // decisões são de gente da equipe, e a segunda gravava a linha sem calar a
   // IA — ela respondia junto com o atendente. O envio em nome de atravessa a
@@ -2181,12 +2248,33 @@ export async function sendMessageHandler(
       // Quem não é o dono (colega comentando, conversa sem responsável): a janela
       // deslizante de 5 minutos de sempre. Não assume a conversa por ninguém nem
       // cala a IA para sempre por uma resposta pontual.
-      const silenceUntil = extendBotSilence(c.bot_silenced_until, now);
-      if (silenceUntil) conversationUpdate.bot_silenced_until = silenceUntil;
+      silencioDeQuemNaoEDono = extendBotSilence(c.bot_silenced_until, now);
     }
   }
 
   await supabase.from("conversations").update(conversationUpdate).eq("id", c.id);
+
+  // #5925 (a) — `extendBotSilence` decide sobre o valor LIDO no começo do
+  // handler. Se alguém gravou um silêncio maior no meio do envio (o `'infinity'`
+  // de uma pausa por integração ou de um "Assumir"), gravar a janela no UPDATE
+  // acima, que vai só por `id`, encurtava esse silêncio para 5 min — contra a
+  // promessa de `extendBotSilence`. Por isso a janela vai numa escrita própria
+  // que só pega a linha se o silêncio ATUAL for nulo ou menor que a janela
+  // (`'infinity'` nunca é menor). Os outros campos acima continuam sendo
+  // gravados de qualquer jeito.
+  if (silencioDeQuemNaoEDono) {
+    const { error: erroDoSilencio } = await supabase
+      .from("conversations")
+      .update({ bot_silenced_until: silencioDeQuemNaoEDono })
+      .eq("id", c.id)
+      .or(`bot_silenced_until.is.null,bot_silenced_until.lt."${silencioDeQuemNaoEDono}"`);
+    if (erroDoSilencio) {
+      logger.warn("messages: janela de silêncio de quem não é o dono não gravada", {
+        conversation_id: c.id,
+        error: erroDoSilencio.message,
+      });
+    }
+  }
 
   // Envio pelo CRM não passa por `fn_mark_conversation_message` — carimba o
   // contato aqui para /app/contacts refletir a resposta (migration 0162).
