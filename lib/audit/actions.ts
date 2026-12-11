@@ -1346,6 +1346,12 @@ export const AUDIT_ACTIONS = [
   // decisões opostas e o painel filtra por `action`, não por metadata.
   "channel.group_enabled",
   "channel.group_disabled",
+  // #5365 — "Liberar a leitura de grupos" pela aba: abre `ignore.groups` desta
+  // conexão e REGISTRA a decisão no CRM (para a (re)conexão não desfazê-la).
+  // Ação própria porque a pergunta que ela responde não é "quem ligou um grupo",
+  // e sim "quem abriu o número para receber TODOS os grupos, e quando" — é a
+  // mesma trilha que explica um volume de mensagem de grupo fora da fila.
+  "channel.groups_intake_released",
   // "Enviar vendas pelo canal da conversa" (doc 76, PR #1819): ligar faz o
   // valor da venda e o telefone do cliente saírem para o provedor do canal.
   "conversions.report_via_channel_updated",
@@ -1834,6 +1840,9 @@ export const AUDIT_ACTIONS = [
   // Metadata com o convite, o canal, o destino MASCARADO e o desfecho — nunca o
   // telefone do convidado, pela mesma razão do aviso de caso.
   "member.invite_whatsapp_sent",
+  // #4916 F3: o "Testar proxy" que PASSOU — grava a medição no canal e usou a
+  // credencial guardada. Metadata: servidor, esquema e IP medido; nunca a senha.
+  "channel.proxy_tested",
 ] as const;
 
 /** Um código de auditoria. Derivado de `AUDIT_ACTIONS` — não redigite a lista. */
