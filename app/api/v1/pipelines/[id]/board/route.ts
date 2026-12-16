@@ -5,6 +5,12 @@
  * stages (ordered by position) + open leads (excluding archived). All RLS-
  * filtered to the caller's org via cookie session.
  *
+ * Leitura por JANELA (#4321, passo 2): com `?limite=` (e `?cursor=` para a
+ * página seguinte) a rota lê um PEDAÇO do funil no banco, na ordem declarada
+ * `(position_in_stage, id)`, e o envelope devolve `meta.cursor`/`meta.has_more`.
+ * Sem esses parâmetros nada muda: a rota lê como sempre leu. O desenho está em
+ * `lib/kanban/paginacao-do-quadro.ts`; as réguas, em `route-janela.test.ts`.
+ *
  * Why this exists: previously useBoard hit supabase-js directly from the
  * browser. The auth cookie is httpOnly, which the browser Supabase client
  * cannot read — auth.uid() came back null and RLS dropped the pipeline row,
@@ -41,6 +47,12 @@ import {
   type LinhaDoAnexoNoQuadro,
 } from "@/lib/kanban/anexos-no-card";
 import { camposDeArquivoDoNegocio } from "@/lib/leads/campos-do-funil";
+import {
+  filtroDepoisDoCursor,
+  janelaDoQuadroSchema,
+  lerCursorDoQuadro,
+  lerJanela,
+} from "@/lib/kanban/paginacao-do-quadro";
 import { diasDeRecorte, recortaEncerradosAntigos } from "@/lib/kanban/recorte-de-encerrados";
 import { anexarTarefasAosNegocios, type LinhaDaTarefaNoQuadro } from "@/lib/kanban/tarefas-no-quadro";
 import { withOwnerUserNames } from "@/lib/kanban/nome-do-dono";
@@ -289,26 +301,11 @@ async function withConversas(
   supabase: SupabaseClient,
   organizationId: string,
   leads: Lead[],
-): Promise<{ leads: Lead[]; error: string | null }> {
+): Promise<{ leads: Lead[]; error: string | null; truncado: boolean }> {
   const contactIds = [...new Set(leads.map((l) => l.contact_id).filter((c): c is string => !!c))];
-  if (contactIds.length === 0) return { leads, error: null };
+  if (contactIds.length === 0) return { leads, error: null, truncado: false };
 
-  // Em lotes, e a ordem continua valendo para o que importa: as conversas de um
-  // contato caem todas no mesmo lote, e é DENTRO do contato que "a primeira vista
-  // vence" lê a ordem.
-  const { data, error } = await buscaEmLotes(contactIds, (lote) =>
-    supabase
-      .from("conversations")
-      .select("id, contact_id, last_message_preview, last_message_at, unread_count_for_assignee, tags, channel_session_id")
-      .eq("organization_id", organizationId)
-      .in("contact_id", lote)
-      .order("last_message_at", { ascending: false, nullsFirst: false }),
-  );
-  if (error) return { leads, error: error.message };
-
-  const porContato = new Map<string, NonNullable<Lead["conversa"]>>();
-  const marcadoresPorContato = new Map<string, Set<string>>();
-  for (const row of (data ?? []) as Array<{
+  type BoardConversation = {
     id: string;
     contact_id: string;
     last_message_preview: string | null;
@@ -316,7 +313,29 @@ async function withConversas(
     unread_count_for_assignee: number | null;
     tags: string[] | null;
     channel_session_id: string | null;
-  }>) {
+  };
+  // A batch of 100 contacts can exceed the PostgREST row limit across channels.
+  // Read every page for tags and break timestamp ties so the first preview is stable.
+  const { linhas, truncado, erro } = await lerPaginadoEmLotes<BoardConversation>(
+    contactIds,
+    (lote, inicio, fim, contar) =>
+      supabase
+        .from("conversations")
+        .select(
+          "id, contact_id, last_message_preview, last_message_at, unread_count_for_assignee, tags, channel_session_id",
+          contar ? { count: "exact" } : undefined,
+        )
+        .eq("organization_id", organizationId)
+        .in("contact_id", lote)
+        .order("last_message_at", { ascending: false, nullsFirst: false })
+        .order("id")
+        .range(inicio, fim),
+  );
+  if (erro) return { leads, error: erro, truncado: false };
+
+  const porContato = new Map<string, NonNullable<Lead["conversa"]>>();
+  const marcadoresPorContato = new Map<string, Set<string>>();
+  for (const row of linhas) {
     // Os marcadores somam TODAS as conversas; a linha do card é só a mais recente.
     for (const tag of row.tags ?? []) {
       const doContato = marcadoresPorContato.get(row.contact_id) ?? new Set<string>();
@@ -352,6 +371,7 @@ async function withConversas(
       };
     }),
     error: null,
+    truncado,
   };
 }
 
@@ -765,6 +785,21 @@ export async function GET(req: NextRequest, ctx: RouteCtx): Promise<Response> {
 }
 
 /**
+ * O resultado da leitura dos negócios — as duas formas, num tipo só.
+ *
+ * O caminho de hoje (`lerPaginado`) lê TUDO e prova o fim; a janela
+ * (`lerJanela`) lê um pedaço e diz se há mais. `temMais`/`cursor` só existem na
+ * janela — a resposta sem `?limite=` não ganha `meta` nenhum.
+ */
+interface LeituraDoQuadro {
+  linhas: Lead[];
+  truncado: boolean;
+  erro: string | null;
+  temMais?: boolean;
+  cursor?: string | null;
+}
+
+/**
  * O corpo do quadro, com o cliente e o filtro de organização já decididos pelo
  * portão. `orgDoToken` é `null` na sessão: a organização sai do próprio funil,
  * como sempre saiu. No token ela vem da linha do token e entra em cada consulta
@@ -782,6 +817,46 @@ async function responder(
 ): Promise<Response> {
   const t = (texto: string) => traduzir(texto, idioma);
 
+  // ─── A JANELA (#4321, passo 2) ──────────────────────────────────────────
+  // `?limite=` LIGA a leitura por pedaço; `?cursor=` pede a seguinte. Sem
+  // `limite` nada disto existe e a rota responde o de sempre — a tela não sabe
+  // destes parâmetros, e não precisa saber para continuar funcionando.
+  //
+  // A validação vem ANTES de qualquer consulta: limite fora da faixa ou cursor
+  // malformado não podem virar "leu o funil inteiro e devolveu a página 1",
+  // que é o desfecho silencioso de ignorar o parâmetro.
+  //
+  // ⚠️ Com janela, o `?lead=` do dossiê só é mantido pelo recorte de encerrados
+  // se o negócio cair NO PEDAÇO lido. Quem pagina não deve contar com ele — o
+  // dossiê tem porta própria (`GET /api/v1/leads/[id]`) e a tela de hoje não
+  // manda `limite`, então o comportamento dela não mudou.
+  const paramsDaJanela = janelaDoQuadroSchema.safeParse({
+    limite: req.nextUrl.searchParams.get("limite") ?? undefined,
+    cursor: req.nextUrl.searchParams.get("cursor") ?? undefined,
+  });
+  if (!paramsDaJanela.success) {
+    return fail("validation_failed", t("Query inválida."), 422, {
+      requestId,
+      details: paramsDaJanela.error.flatten().fieldErrors as Record<string, unknown>,
+    });
+  }
+  const limite = paramsDaJanela.data.limite;
+  let filtroDoCursor: string | null = null;
+  if (paramsDaJanela.data.cursor) {
+    // Cursor SEM limite não abre janela: ele seria ignorado e a resposta
+    // voltaria com o funil inteiro depois de o cliente pedir "a próxima
+    // página" — a tela mostraria a página 1 de novo, sem erro nenhum.
+    if (limite === undefined) {
+      return fail("validation_failed", t("Query inválida."), 422, {
+        requestId,
+        details: { cursor: ["cursor exige `limite`"] },
+      });
+    }
+    const cursor = lerCursorDoQuadro(paramsDaJanela.data.cursor);
+    if (!cursor) return fail("invalid_cursor", t("Cursor inválido."), 400, { requestId });
+    filtroDoCursor = filtroDepoisDoCursor(cursor);
+  }
+
   let consultaDoFunil = supabase.from("crm_pipelines").select("*").eq("id", pipelineId);
   if (orgDoToken) consultaDoFunil = consultaDoFunil.eq("organization_id", orgDoToken);
   const { data: pipeline, error: pipelineErr } = await consultaDoFunil.maybeSingle();
@@ -792,6 +867,35 @@ async function responder(
   // só vale na sessão, e o token usa o cliente admin.
   const orgId = (pipeline as Pipeline).organization_id;
 
+  // A consulta dos negócios SEM o recorte: quem decide entre "ler tudo, provando
+  // o fim" (hoje) e "um pedaço com cursor" (janela) é o chamador. O cursor entra
+  // antes do `range` porque ele é FILTRO: sem ele, a página seguinte releria do
+  // começo e repetiria cards.
+  const consultaDosNegocios = (inicio: number, fim: number, contar: boolean) => {
+    let consulta = supabase
+      .from("crm_leads")
+      // O genérico explícito (`<string, Lead>`) porque a lista de colunas é
+      // montada em tempo de execução: sem ele o tipo da linha vira
+      // `GenericStringError[]` e o `lerPaginado<Lead>` não fecha.
+      .select<string, Lead>(COLUNAS_DO_QUADRO, contar ? { count: "exact" } : undefined)
+      // O `organization_id` não é redundância com a RLS: é a PRIMEIRA coluna de
+      // `idx_crm_leads_org_pipeline_position_id` (`supabase/baseline.sql`). Sem
+      // ele o índice não serve e a consulta varre o funil inteiro filtrando a
+      // organização linha a linha.
+      .eq("organization_id", orgId)
+      .eq("pipeline_id", pipelineId)
+      .neq("status", "archived")
+      .order("position_in_stage")
+      .order("id");
+    if (filtroDoCursor) consulta = consulta.or(filtroDoCursor);
+    return consulta.range(inicio, fim);
+  };
+
+  const promessaDosLeads: Promise<LeituraDoQuadro> =
+    limite === undefined
+      ? lerPaginado<Lead>(consultaDosNegocios)
+      : lerJanela<Lead>(consultaDosNegocios, limite);
+
   const [{ data: stages, error: stagesErr }, leituraDosLeads] = await Promise.all([
     supabase
       .from("crm_stages")
@@ -800,31 +904,18 @@ async function responder(
       .eq("pipeline_id", pipelineId)
       .eq("is_archived", false)
       .order("position"),
-    // ─── A LEITURA PAGINADA (#4321) ────────────────────────────────────────
+    // ─── A LEITURA (#4321) ────────────────────────────────────────────────
     // O PostgREST corta TODA resposta em `max_rows` (1000, `supabase/config.toml`)
     // sem erro: sem `.range()` o quadro de um funil grande chegava com um pedaço
-    // arbitrário e a tela dizia que era o funil inteiro. `lerPaginado` lê por
-    // páginas e prova o fim pelo `count` exato da primeira — quando não consegue
-    // provar (mais páginas que o teto), devolve `truncado` e a resposta AVISA.
+    // arbitrário e a tela dizia que era o funil inteiro.
     //
-    // O `organization_id` não é redundância com a RLS: é a PRIMEIRA coluna de
-    // `idx_crm_leads_org_pipeline_position_id` (`supabase/baseline.sql`). Sem
-    // ele o índice não serve e a consulta varre o funil inteiro filtrando a
-    // organização linha a linha.
-    lerPaginado<Lead>((inicio, fim, contar) =>
-      supabase
-        .from("crm_leads")
-        // O genérico explícito (`<string, Lead>`) porque a lista de colunas é
-        // montada em tempo de execução: sem ele o tipo da linha vira
-        // `GenericStringError[]` e o `lerPaginado<Lead>` não fecha.
-        .select<string, Lead>(COLUNAS_DO_QUADRO, contar ? { count: "exact" } : undefined)
-        .eq("organization_id", orgId)
-        .eq("pipeline_id", pipelineId)
-        .neq("status", "archived")
-        .order("position_in_stage")
-        .order("id")
-        .range(inicio, fim),
-    ),
+    // No caminho de HOJE (`lerPaginado`) o quadro lê o funil inteiro e prova o
+    // fim pelo `count` exato da primeira página — quando não consegue provar
+    // (mais páginas que o teto), devolve `truncado` e a resposta AVISA.
+    //
+    // Com `?limite=`, `lerJanela` lê `limite + 1` linhas e para: o funil não é
+    // percorrido, e o "tem mais" sai da linha extra.
+    promessaDosLeads,
   ]);
 
   if (stagesErr) return fail("internal_error", stagesErr.message, 500, { requestId });
@@ -953,11 +1044,6 @@ async function responder(
     return fail("internal_error", leadsComAnexos.error, 500, { requestId });
   }
 
-  // O AVISO de recorte (#4321) soma TODAS as leituras do quadro que provam o
-  // próprio fim: os negócios, as tarefas e os anexos. Antes, só a primeira
-  // sabia se tinha sido cortada — e as duas de apoio cortavam caladas.
-  const truncado = leituraDosLeads.truncado || leadsComTarefas.truncado || leadsComAnexos.truncado;
-
   const leadsComConversa = await withConversas(
     supabase,
     (pipeline as Pipeline).organization_id,
@@ -966,6 +1052,12 @@ async function responder(
   if (leadsComConversa.error) {
     return fail("internal_error", leadsComConversa.error, 500, { requestId });
   }
+
+  const truncado =
+    leituraDosLeads.truncado ||
+    leadsComTarefas.truncado ||
+    leadsComAnexos.truncado ||
+    leadsComConversa.truncado;
 
   const leadsComMarcadores = await withMarcadoresDoContato(
     supabase,
@@ -991,8 +1083,26 @@ async function responder(
     ...(truncado ? { truncado: true as const } : {}),
   };
 
+  // A JANELA anda no ENVELOPE (`meta`), não no corpo: `data` continua com as
+  // três chaves de sempre. Sem `?limite=`, `meta` nem existe — o corpo é o de
+  // hoje, byte a byte, e é o que o caso (c) de `route-janela.test.ts` tranca.
+  //
+  // Nada de `total` aqui: o número honesto por etapa é `count(*)`/`sum()` no
+  // banco (RPC `security invoker`), porque os recortes de EXIBIÇÃO — contato
+  // pessoal e encerrados antigos — saem depois da leitura. Um `total` daqui
+  // prometeria mais cards do que o quadro pode mostrar.
+  const meta =
+    limite === undefined
+      ? undefined
+      : {
+          cursor: leituraDosLeads.cursor ?? null,
+          has_more: leituraDosLeads.temMais === true,
+          limite,
+        };
+
   return ok(quemChama ? redigirContatoParaModulo(quemChama, board) : board, {
     requestId,
+    ...(meta ? { meta } : {}),
     headers: truncado ? { "X-Quadro-Truncado": "1" } : undefined,
   });
 }
