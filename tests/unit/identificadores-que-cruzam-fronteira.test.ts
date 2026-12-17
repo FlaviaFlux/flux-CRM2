@@ -192,6 +192,11 @@ const SITES: { arquivo: string; fronteira: string; papel?: "gerador" | "validado
   // Org e uuid nossos — o nome do arquivo que o operador escolheu nunca entra na
   // chave, e a extensão vem da assinatura dos bytes, não do nome.
   { arquivo: "app/api/v1/contacts/[id]/avatar/route.ts", fronteira: "storage.chave-de-objeto" },
+  // #6002: a foto de perfil que a própria pessoa envia. A chave é
+  // `perfil/<user_id>/<uuid>`, sem extensão — o `user_id` vem da SESSÃO (nunca
+  // do corpo) e o uuid é gerado aqui; o tipo sai da assinatura dos bytes
+  // (png/jpeg/webp), não do `content-type` nem do nome que o navegador mandou.
+  { arquivo: "app/api/v1/profile/avatar/route.ts", fronteira: "storage.chave-de-objeto" },
   // #3635: o upload do cabeçalho saiu da rota do parceiro para `lib/` quando o
   // canal oficial direto passou a gerenciar modelo pela tela — a lógica é a
   // mesma, e as duas rotas (`partner/templates/media` e `templates/media`) são só
@@ -204,7 +209,11 @@ const SITES: { arquivo: string; fronteira: string; papel?: "gerador" | "validado
   { arquivo: "lib/agent-engine/agent/inbound-turn.ts", fronteira: "storage.chave-de-objeto" },
   { arquivo: "app/api/v1/settings/sons/route.ts", fronteira: "storage.chave-de-objeto" },
   { arquivo: "app/api/v1/marca/logo/route.ts", fronteira: "storage.chave-de-objeto" },
-  { arquivo: "app/api/v1/conversations/[id]/media/route.ts", fronteira: "storage.chave-de-objeto" },
+  // #5836: a chave do upload outbound saiu da rota para `lib/` quando o MCP
+  // ganhou a ferramenta de upload — as duas portas gravam a MESMA chave
+  // (`{org}/{conversa}/out-<uuid>.<ext>`), com a org da autorização, a conversa
+  // já conferida como da organização e a extensão vinda da allowlist de mime.
+  { arquivo: "lib/messaging/media/upload-da-conversa.ts", fronteira: "storage.chave-de-objeto" },
   // O anexo da nota interna (#1863, F3): MESMO molde de chave da rota irmã
   // (`{org}/{conversa}/note-{uuid}.{ext}`), bucket próprio `internal-media`.
   { arquivo: "app/api/v1/conversations/[id]/notes/media/route.ts", fronteira: "storage.chave-de-objeto" },
@@ -252,6 +261,7 @@ const SITES: { arquivo: string; fronteira: string; papel?: "gerador" | "validado
   { arquivo: "components/modulos/ModulosManager.tsx", fronteira: "api.idempotency-key", papel: "gerador" },
   { arquivo: "hooks/ai/useSkills.ts", fronteira: "api.idempotency-key", papel: "gerador" },
   { arquivo: "hooks/contacts/useImportContacts.ts", fronteira: "api.idempotency-key", papel: "gerador" },
+  { arquivo: "hooks/contacts/useImportWhatsAppLabels.ts", fronteira: "api.idempotency-key", papel: "gerador" },
   { arquivo: "hooks/contacts/useSyncPhoneContacts.ts", fronteira: "api.idempotency-key", papel: "gerador" },
   { arquivo: "lib/api/client.ts", fronteira: "api.idempotency-key", papel: "gerador" },
   { arquivo: "lib/api/idempotency.ts", fronteira: "api.idempotency-key", papel: "validador" },
