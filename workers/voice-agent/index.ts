@@ -55,7 +55,7 @@ import { AudioSocketCallBridge } from "./audioSocketBridge";
 import { montarAgendaDaVoz } from "./agenda-da-voz";
 import { idsDaLinhaDoCanal, uuidDoAudioSocketDeEntrada } from "./canal-de-entrada";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getActiveVoiceAgent } from "@/lib/ai/agents";
+import { getActiveVoiceAgent, getVoiceAgentById } from "@/lib/ai/agents";
 import { resolveOrCreateCallerContact, type ContatoDaChamada } from "@/lib/voip/resolve-caller";
 import {
   deveRecusarChamada,
@@ -69,6 +69,8 @@ import { ehOperante } from "@/lib/organizacao/operante";
 import { registrarChamadaDeIa } from "@/lib/ai/usage/registrar-chamada";
 import { logger } from "@/lib/logger";
 import { publicarLigacaoPerdida } from "@/lib/voip/evento-de-ligacao-perdida";
+import { destinoProprio } from "./destino-da-voz";
+import { segurarLinha } from "./linha-viva";
 import { linhaDaLigacao } from "./uso-da-sessao";
 
 const supabaseAdmin = createAdminClient();
@@ -198,6 +200,9 @@ export async function handleStasisStart(event: AriEvent) {
       status: "ringing",
       peer_phone: callerNumber,
       contact_id: callerContactId,
+      // #6777: o agente escolhido no número da Telefonia vale já na entrada;
+      // nulo cai no agente ativo da org em handleAudioSocketConnection.
+      ai_agent_id: routing.default_ai_agent_id,
       asterisk_channel_id: audioSocketUuid,
       started_at: new Date().toISOString(),
     })
@@ -353,7 +358,24 @@ async function finalizeAudioSocketCall(uuid: string) {
   });
 }
 
+/**
+ * Atende o AudioSocket. Segura a linha com silêncio enquanto o banco responde
+ * (a ponte assume o silêncio quando nasce) e contém a falha: uma exceção aqui
+ * encerra ESTA ligação, não o processo com todas as outras.
+ */
 export async function handleAudioSocketConnection(socket: net.Socket, uuid: string, leftover: Buffer) {
+  const soltarLinha = segurarLinha(socket);
+  try {
+    await atenderAudioSocket(socket, uuid, leftover);
+  } catch (err) {
+    console.error(`[audiosocket] falha ao atender ${uuid}:`, err instanceof Error ? err.message : err);
+    socket.end();
+  } finally {
+    soltarLinha();
+  }
+}
+
+async function atenderAudioSocket(socket: net.Socket, uuid: string, leftover: Buffer) {
   const { data: callRow, error } = await supabaseAdmin
     .from("voice_calls")
     .select("*")
@@ -423,7 +445,19 @@ export async function handleAudioSocketConnection(socket: net.Socket, uuid: stri
     return;
   }
 
-  const agent = await getActiveVoiceAgent(callRow.organization_id);
+  // Agente da ligação (#6029): `voice_calls.ai_agent_id` manda quando aponta
+  // para um agente de voz da mesma organização; nulo, inválido, de outra org,
+  // de outro canal ou inativo cai no ativo da organização, como antes.
+  const aiAgentId = typeof callRow.ai_agent_id === "string" ? callRow.ai_agent_id.trim() : "";
+  let agent = aiAgentId ? await getVoiceAgentById(callRow.organization_id, aiAgentId) : null;
+  if (aiAgentId && !agent) {
+    console.warn(
+      `[audiosocket] agente de voz ${aiAgentId} não serve pra org ${callRow.organization_id} — usando o agente ativo`,
+    );
+  }
+  if (!agent) {
+    agent = await getActiveVoiceAgent(callRow.organization_id);
+  }
   if (!agent) {
     console.error(`[audiosocket] nenhum agente de voz ativo pra org ${callRow.organization_id}`);
     socket.end();
@@ -571,7 +605,10 @@ function startAudioSocketServer() {
 // ---------- bootstrap ----------
 
 function assertEnv() {
-  const required = ["ARI_URL", "ARI_WS_URL", "ARI_USERNAME", "ARI_PASSWORD", "OPENAI_API_KEY"];
+  // Com endereço próprio para a voz, a chave é a dele (VOICE_REALTIME_API_KEY).
+  // `destinoProprio` lança aqui, no boot, se a configuração não serve.
+  const required = ["ARI_URL", "ARI_WS_URL", "ARI_USERNAME", "ARI_PASSWORD"];
+  if (!destinoProprio()) required.push("OPENAI_API_KEY");
   const missing = required.filter((k) => !process.env[k]);
   if (missing.length > 0) {
     throw new Error(`[voice-agent] env faltando: ${missing.join(", ")}`);
