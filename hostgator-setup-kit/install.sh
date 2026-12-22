@@ -10,7 +10,7 @@
 #   bash install.sh --yes      # não-interativo (usa .env já preenchido)
 #
 # Idioma da instalação: o menu pergunta, e o `--yes` lê do `.env` —
-# `APP_LOCALE=pt-BR` (padrão), `es` ou `en`.
+# `APP_LOCALE=pt-BR` (padrão), `es`, `en` ou `fr`.
 #
 set -euo pipefail
 
@@ -19,9 +19,12 @@ set -euo pipefail
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
 REPO_URL="${REPO_URL:-https://github.com/melgarafael/DeskcommCRM.git}"
-# Uma constante, dois usos (o fim feliz e o fim travado) — e o comecar.sh tem a
-# gêmea. Link repetido à mão vira link divergente na primeira troca.
-COMUNIDADE_URL="https://lp-comunidade.automatiklabs.com.br"
+# Duas constantes, de propósito com nomes que não se confundem: quem travou
+# recebe SEMPRE a gratuita (ajuda, não página de vendas); a paga só aparece, dita
+# como paga, no fim feliz. O comecar.sh tem a gêmea da gratuita. Link repetido
+# à mão vira link divergente na primeira troca.
+COMUNIDADE_GRATUITA_URL="https://deskcomm.automatiklabs.com.br"
+COMUNIDADE_PAGA_URL="https://lp-comunidade.automatiklabs.com.br"
 REPO_DIR="${REPO_DIR:-deskcommcrm}"
 COMPOSE="docker-compose.prod.yml"
 COMPOSE_TRAEFIK="docker-compose.traefik.yml"
@@ -324,23 +327,24 @@ v_hex() {
 # herdam (#755).
 v_locale() {
   codigo_do_idioma "$1" >/dev/null && return 0
-  echo "$(t "Escolha 1 (Português), 2 (Español) ou 3 (English) — ou Enter para Português")"
+  echo "$(t "Escolha 1 (Português), 2 (Español), 3 (English) ou 4 (Français) — ou Enter para Português")"
   return 1
 }
 
-# A escolha do idioma → o código que o produto reconhece. Os três códigos são os
-# de `lib/i18n/registro.ts` (`pt-BR`, `es`, `en`), a mesma lista que a tela de
+# A escolha do idioma → o código que o produto reconhece. Os códigos são os
+# de `lib/i18n/registro.ts` (`pt-BR`, `es`, `en`, `fr`), a mesma lista que a tela de
 # idiomas oferece; `en` e não `en-US` pela razão de lá: com a tag pura o navegador
 # resolve data e número pela região de quem lê em vez de impor os EUA.
 #
 # Serve às duas pontas de propósito — a validação da resposta (`v_locale`) e a
 # normalização do que vai para o `.env`/banco. Quem acrescentar idioma acrescenta
 # aqui, e nas duas pontas de uma vez.
-codigo_do_idioma() {  # codigo_do_idioma <''|1|2|3|pt-BR|es|en> → pt-BR|es|en
+codigo_do_idioma() {  # codigo_do_idioma <''|1|2|3|4|pt-BR|es|en|fr> → pt-BR|es|en|fr
   case "$1" in
     ''|1|pt-BR) printf 'pt-BR' ;;
     2|es)       printf 'es' ;;
     3|en)       printf 'en' ;;
+    4|fr)       printf 'fr' ;;
     *) return 1 ;;
   esac
 }
@@ -1502,7 +1506,7 @@ FIELDS=(
   # Idioma da instalação. Fica JUNTO do nome do produto de propósito: as duas
   # perguntas são "como o sistema se apresenta", e separá-las faria a segunda
   # parecer configuração técnica.
-  "APP_LOCALE|Idioma do sistema — 1) Português  2) Español  3) English (Enter = Português)|1|v_locale||"
+  "APP_LOCALE|Idioma do sistema — 1) Português  2) Español  3) English  4) Français (Enter = Português)|1|v_locale||"
   # Sem default, e `opcional`: em `--yes` o `ask_one` devolve 0 sem associar a
   # variável (campo sem default e sem `opcional` morre em `die`), e o `envq` lá
   # embaixo usa `${APP_ACCENT_HEX:-}`. Enter = a cor do produto, que é o
@@ -2667,7 +2671,7 @@ $(c_ylw "═══════════════════════�
 
   $(t "Travou? Leve o log para a comunidade — tem gente que já passou por isso:")
 
-       ${COMUNIDADE_URL}
+       ${COMUNIDADE_GRATUITA_URL}
 
 SEM_CADEADO
     trap apaga_temporarios EXIT
@@ -2698,7 +2702,7 @@ $(c_ylw "═══════════════════════�
 
   $(t "Travou? Leve o log para a comunidade — tem gente que já passou por isso:")
 
-       ${COMUNIDADE_URL}
+       ${COMUNIDADE_GRATUITA_URL}
 
 INCOMPLETO
   # Sai != 0 para que automação (e o --yes) saiba que não terminou saudável,
@@ -2755,13 +2759,15 @@ $(pendencia_da_ia)
   4. $(t "A verificação em duas etapas é OPCIONAL: quem quiser liga em")
        $(t "Configurações → Segurança (guarde os códigos de recuperação).")
        $(t "Perdeu o celular?") bash hostgator-setup-kit/reset-mfa.sh ${OWNER_EMAIL}
+$(pedido_de_estrela instalacao)
 
 $(c_grn "  ─── $(t "A comunidade") ──────────────────────────────────────")
 
-  $(t "É onde saem os avisos de versão nova, os agentes que outras pessoas já")
-  $(t "configuraram e a resposta de quem roda exatamente este CRM:")
+  $(t "É gratuita: dúvidas, o que outras pessoas montaram e quem roda este CRM:")
 
-       ${COMUNIDADE_URL}
+       ${COMUNIDADE_GRATUITA_URL}
+
+  $(t "Comunidade paga do criador do projeto: {1}" "${COMUNIDADE_PAGA_URL}")
 
 $(telemetria_no_banner)
 
