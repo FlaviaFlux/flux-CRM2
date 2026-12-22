@@ -689,6 +689,8 @@ idioma_da_instalacao() {  # idioma_da_instalacao [.env do app]
     2)       printf 'es' ;;
     en|en-*) printf 'en' ;;
     3)       printf 'en' ;;
+    fr|fr-*) printf 'fr' ;;
+    4)       printf 'fr' ;;
     *)       printf 'pt-BR' ;;
   esac
 }
@@ -703,9 +705,11 @@ assunto_do_email_de_acesso() {  # assunto_do_email_de_acesso <confirmation|recov
   case "$modelo:$idioma" in
     confirmation:es) frase="Confirma tu correo" ;;
     confirmation:en) frase="Confirm your email" ;;
+    confirmation:fr) frase="Confirmez votre e-mail" ;;
     confirmation:*)  frase="Confirme seu e-mail" ;;
     recovery:es)     frase="Restablecer tu contraseña" ;;
     recovery:en)     frase="Reset your password" ;;
+    recovery:fr)     frase="Réinitialiser votre mot de passe" ;;
     recovery:*)      frase="Redefinir sua senha" ;;
     *) return 1 ;;
   esac
@@ -751,7 +755,7 @@ gravar_modelos_do_gotrue() {  # gravar_modelos_do_gotrue <.env do Supabase> <htt
   # O IDIOMA segue o `.env` do app (#4302): corpo em espanhol com assunto em
   # português é o meio-e-mail que a issue descreve. A única exceção ao "valor
   # presente manda" é a semente que este próprio kit gravou em português antes
-  # deste conserto: numa instalação hoje em espanhol ou inglês ela é reescrita,
+  # deste conserto: numa instalação hoje em outro idioma ela é reescrita,
   # e o que o operador digitou (qualquer outro texto) continua intocado.
   idioma="$(idioma_da_instalacao "$env_app")"
   for chave in GOTRUE_MAILER_SUBJECTS_CONFIRMATION GOTRUE_MAILER_SUBJECTS_RECOVERY; do
@@ -836,6 +840,44 @@ AVISO
 AVISO
       ;;
   esac
+}
+
+# ── O pedido da estrela, UMA vez por instalação ─────────────────────────────
+# Quem instala por `curl | bash` ou `git clone` nunca passa pela página do
+# repositório, onde fica o botão. Sai no fim do install.sh e, para quem instalou
+# antes de o pedido existir, na primeira atualização limpa feita pelo terminal;
+# o marcador nasce junto com o texto, e daí em diante nenhum dos dois repete.
+# O link vai para docs/obrigado.md, e não para a raiz: o caminho dela aparece
+# com contagem de únicos no tráfego do repositório, e é o único número público
+# de quantas pessoas chegaram ao fim de uma instalação.
+MARCA_ESTRELA_NOME=".deskcomm-estrela-pedida"
+pedido_de_estrela() {  # pedido_de_estrela <instalacao|atualizacao>
+  local marca="${PROJECT_DIR:-$PWD}/$MARCA_ESTRELA_NOME"
+  local url="https://github.com/melgarafael/DeskcommCRM/blob/main/docs/obrigado.md"
+  [ -e "$marca" ] && return 0
+  if [ "${1:-}" = atualizacao ]; then
+    cat <<ESTRELA
+
+  ⭐ Tudo no ar. Se o DeskcommCRM está te servindo, deixe uma estrela no
+     GitHub (entre na sua conta e clique em Star, no topo da página):
+     ${url}
+     Este aviso aparece só uma vez.
+ESTRELA
+  else
+    cat <<ESTRELA
+
+$(c_grn "  ─── $(t "Uma ajuda de 10 segundos") ────────────────────────────")
+
+  $(t "O DeskcommCRM é gratuito e aberto. Quando o CRM abrir aí, deixe uma")
+  $(t "estrela no GitHub: abra o link abaixo, entre na sua conta (criar é")
+  $(t "grátis) e clique em ☆ Star, no topo da página.")
+  $(t "A estrela faz o projeto aparecer para mais gente. Não muda nada na")
+  $(t "sua instalação e não custa nada.")
+
+       ${url}
+ESTRELA
+  fi
+  : > "$marca" 2>/dev/null || true
 }
 
 # ── O update.sh leva o Supabase até a versão pinada ──────────────────────────
