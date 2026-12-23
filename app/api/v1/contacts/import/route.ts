@@ -47,8 +47,8 @@ import {
   decodificarCsv,
   mapHeader,
   mapLinha,
-  parseCsv,
 } from "@/lib/contacts/csv";
+import { lerCsvDeImportacao } from "@/lib/csv/texto";
 import { normalizarTag, normalizarTags } from "@/lib/contacts/tag-normalizada";
 import { acrescentarEtiquetasAoContato } from "./etiquetas-do-existente";
 import { contactCreateSchemaDoPais } from "@/lib/schemas";
@@ -209,8 +209,11 @@ export async function POST(req: NextRequest): Promise<Response> {
   if ("erro" in decodificado) {
     return fail("validation_failed", t(decodificado.erro), 422, { requestId });
   }
-  const text = decodificado.texto;
-  const rows = parseCsv(text);
+  const csv = lerCsvDeImportacao(decodificado.texto);
+  if (csv.erro !== undefined) {
+    return fail("validation_failed", t(csv.erro), 422, { requestId });
+  }
+  const rows = csv.linhas.map(({ cells }) => cells);
   if (rows.length < 2) {
     return fail("validation_failed", t("CSV vazio ou sem linhas de dados."), 422, { requestId });
   }
@@ -498,7 +501,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       // `contacts_cpf_consistency` recusa a linha se só um dos dois existir
       // (#2522). Sem cifra disponível a linha segue SEM CPF, em vez de voltar
       // em `errors` e parar a reimportação inteira.
-      Object.assign(insertRow, await camposCpfParaGravar(supabase, contato.cpf as string));
+      Object.assign(insertRow, await camposCpfParaGravar(supabase, contato.cpf as string, perfil.documento));
     }
 
     const { data: criado, error: insErr } = await supabase
