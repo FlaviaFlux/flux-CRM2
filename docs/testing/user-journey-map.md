@@ -5134,3 +5134,80 @@ ADR-0009, Entregas 1 a 6. Telas: Configurações › Receber pagamentos, a conve
 | J84.16 | Ligar o lembrete com uma cobrança que vence hoje | P0 | Desligado, nada sai; ligado, sai o texto e o código, uma vez só, mesmo com a rodada repetida |
 | J84.17 | Escolher "Cobrança enviada" como gatilho do follow-up | P1 | A opção aparece com o módulo ligado e continua salva ao recarregar |
 | J84.7 | As telas em 390 px | P1 | Nada rola para o lado; o item Cobrar tem 44 px de altura |
+
+## J86 — Saber o que falta para o agente atender `[P0]` (2026-12-26)
+
+Quem compra sozinho não tem ninguém para dizer que o número nasce em modo de teste. O guia
+(`/app/primeiros-passos`, com o progresso no topo nos primeiros 30 dias) lê cada passo do banco.
+Achado: a primeira versão era uma faixa em toda tela, e tirava 47px — em 900px o menu voltava a rolar
+(`navegacao.spec.ts` acusou). No computador o aviso passou para dentro do topo; a faixa ficou só no celular.
+Spec: `tests/e2e/guia-de-primeiros-passos.spec.ts`.
+
+| Caso | Spec | Estado |
+|---|---|---|
+| Empresa nova em espanhol, com número conectado em modo de teste: o topo diz "1 de 5" e leva ao guia; "Libere a IA" segue pendente | `tests/e2e/guia-de-primeiros-passos.spec.ts` | CI |
+| Liberar o atendimento em Conexões marca o passo sozinho | idem | CI |
+| No celular é uma faixa; ocultar vale para a empresa nas duas formas e sobrevive à recarga; o guia continua no menu | idem | CI |
+| 390 px sem transbordar e botões com 44 px | idem | CI |
+| Canal caído não conta; os opcionais não seguram o guia; leitura que falha não vira guia vazio | `lib/onboarding/guia-de-inicio.test.ts` | unit |
+
+**Evidência** (PNG em `evidence/primeiros-passos/`):
+- `evidence/primeiros-passos/aviso-no-topo.png`
+- `evidence/primeiros-passos/faixa-celular.png`
+- `evidence/primeiros-passos/guia.png`
+- `evidence/primeiros-passos/guia-celular.png`
+
+## J87 — O dono da instalação escolhe os modelos de IA que o plano inclui `[P1]` (2026-12-29)
+
+O dono vende o plano e paga a IA; um cliente que troca o modelo do agente por um mais caro esgota o teto do plano antes do
+fim do mês. Telas: Administração › Cobrança › Planos, a página da empresa em Administração e o editor do agente. Spec:
+`tests/e2e/modelos-do-plano.spec.ts`, **fora do CI** porque o servidor tem de nascer com uma chave de IA (pode ser falsa; a
+receita está no cabeçalho dela).
+
+| Caso | O quê | Prioridade | Esperado | Prova |
+|---|---|---|---|---|
+| J87.1 | O dono marca os modelos em Planos | P1 | Salva e mostra quantos estão marcados; sem nenhum marcado, qualquer modelo vale | a spec · `components/admin/cobranca/ModelosDeIa.test.tsx` |
+| J87.2 | A empresa abre o seletor de modelo do agente | P1 | Os que o plano não paga dizem "Pede chave própria" | a spec |
+| J87.3 | A empresa publica com um deles | P0 | Recusado com o motivo na tela, e nada vai ao ar | a spec · `tests/unit/modelo-fora-do-plano-e-recusado-nas-portas.test.ts` (também testar, painel de provedores e padrão da empresa) |
+| J87.4 | O dono libera o modelo só para aquela empresa | P1 | A mesma publicação passa | a spec · `app/api/v1/admin/tenants/[id]/modelos/route.test.ts` |
+| J87.5 | Chave própria, empresa isenta, cobrança desligada ou agente que já atende com o modelo | P1 | Nada muda | `lib/ai/modelos-do-plano/regra.test.ts` |
+
+**Não provado:** uma chamada real de IA com o modelo liberado.
+
+**Evidência** (PNG em `evidence/modelos-do-plano/`):
+- `evidence/modelos-do-plano/1-modelos-dos-planos.png`
+- `evidence/modelos-do-plano/2-seletor-da-empresa.png`
+- `evidence/modelos-do-plano/3-publicar-recusado.png`
+- `evidence/modelos-do-plano/4-so-para-esta-empresa.png`
+
+## J88 — Trabalhadores de IA: montar a operação, analisar, corrigir, aplicar um lote e o dia a dia `[P1]` (2026-12-30)
+
+Módulo opcional `trabalhadores` (migrations 9842 e 9853). Telas em `/app/trabalhadores` e Configurações › Configurar trabalhadores.
+Mapa vivo: [`docs/architecture/trabalhadores.architecture.json`](../architecture/trabalhadores.architecture.json).
+
+As cinco specs usam um executor de teste que fala o protocolo de verdade: o que o trabalhador pensaria é roteirizado. O teste
+do agente antes de publicar (J88.3) roda pelo motor do produto contra um fornecedor de IA local, de respostas fixas
+(`tests/e2e/fixtures/ia-falsa.ts`). Nenhum fornecedor de verdade é chamado. Capturas em `evidence/trabalhadores/`.
+
+Para percorrer J88.1 a J88.4 à mão, `pnpm demo:trabalhadores` ([guia](../runbooks/trabalhadores.md)) deixa as duas empresas fictícias prontas.
+
+| Caso | O quê | Prioridade | Esperado | Onde |
+|---|---|---|---|---|
+| J88.1 | Empresa vazia: conectar a conta de teste, usar o modelo Montador para clínicas, pedir, ler e aprovar | P1 | Nada existe antes da aprovação; depois, funil, agenda, retorno e agente pausado | spec `trabalhadores-montar-operacao` |
+| J88.2 | A mesma pergunta por amostra, completa e só com o que chegou de novo | P1 | A tela diz quantas conversas foram lidas e quantas ficaram de fora; a prova abre a conversa | spec `trabalhadores-analise` |
+| J88.3 | De um achado sai a correção, o pedido de ajuste, o teste lado a lado, a aprovação e o desfazer | P1 | Vai ao ar o conteúdo exato que a pessoa leu, e volta ao que era; a proposta rejeitada não muda nada | spec `trabalhadores-correcao` |
+| J88.4 | Lote de negócios com exclusões e a tela fechada no meio | P1 | Quem pediu para não receber, quem respondeu e quem a pessoa tirou ficam de fora; nenhuma tarefa repetida; o resultado é medido depois | spec `trabalhadores-lote-de-negocios` |
+| J88.5 | Melhorar o próprio sistema, sem ninguém na equipe | P1 | A tarefa nasce, aparece "Com você", e não há "Pedir ajuste" nem espera de fila | `tests/unit/trabalhadores-telas-e-rotas.test.tsx` |
+| J88.6 | Pedir a um trabalhador que usa a conta de outra pessoa | P1 | A recusa diz que só quem conectou a conta pode fazer isso, e o nome da pessoa | `tests/unit/trabalhadores-nucleo.test.ts`; `tests/invariants/trabalhadores-rotas.test.ts` |
+| J88.7 | Virar rotina de negócio parado ou orçamento sem resposta | P1 | A rotina olha mais dias do que o acontecimento espera, até o limite de 90 | `tests/invariants/trabalhadores-rotas.test.ts` |
+| J88.8 | Uma pergunta que não pode piorar piora no teste | P1 | A aprovação fica segurada; quem gerencia vê e não libera; um administrador libera escrevendo o motivo | spec `trabalhadores-correcao` |
+| J88.9 | Publicar o retorno, colocar negócios nele e deixar o tempo passar | P1 | São duas aprovações; quem respondeu fica de fora com o motivo; nada anda antes da hora, e depois a tela do retorno mostra o passo | spec `trabalhadores-montar-operacao` |
+| J88.10 | Criar uma rotina, conferir as próximas vezes, simular e deixar rodar | P1 | A primeira vez cria a tarefa; a seguinte é pulada, com o motivo no histórico | spec `trabalhadores-dia-a-dia` |
+| J88.11 | Quadro: buscar, filtrar, pausar, retomar e cancelar | P1 | A tarefa muda de coluna e o filtro mostra só o que promete | spec `trabalhadores-dia-a-dia` |
+| J88.12 | Equipe: editar, copiar, exportar e importar | P1 | O arquivo não leva nada da empresa; o importado chega parado | spec `trabalhadores-dia-a-dia` |
+| J88.13 | A internet cai com a tarefa aberta | P1 | O passo a passo anda sozinho e se atualiza quando a rede volta, sem recarregar | spec `trabalhadores-dia-a-dia` |
+| J88.14 | Entrar como gerente e como atendente | P1 | Cada papel vê só o que pode | spec `trabalhadores-dia-a-dia` |
+| J88.15 | Celular de 390 px, e criar e cancelar uma tarefa só pelo teclado | P1 | Nenhuma das nove telas rola para o lado (0 px de sobra, medido); o teclado alcança cada passo, da criação ao cancelamento | spec `trabalhadores-dia-a-dia` |
+| J88.16 | A demonstração inteira pela tela, e depois `--apagar` | P1 | As duas empresas aparecem, as experiências funcionam e nada fica no banco | percorrida pela tela em 2026-12-30 |
+
+**Não provado pela tela:** as specs ainda não rodaram no CI com esta versão; nenhum caso usou um modelo de IA de verdade; e nenhuma mensagem do retorno saiu por um WhatsApp real.
