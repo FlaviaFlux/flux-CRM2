@@ -70,6 +70,8 @@ CRONS="
 # turno de IA não tem checkpoint nem nota, e nada mais no produto a lê.
 */10 * * * *|60|api/v1/cron/nota-da-equipe
 */5 * * * *|60|api/v1/cron/rodizio-devolucao
+# Encerrar por inatividade: desligado de fábrica; sem empresa com a opção ligada, sai no portão.
+*/5 * * * *|60|api/v1/cron/encerrar-inatividade
 # A FOTO GUARDADA SEM DESCRIÇÃO (MEDIA_VISION_WITHOUT_READER=defer). De 5 em 5
 # minutos: é o prazo para um follow-up, um rascunho ou uma integração passar a ver
 # a descrição da foto que chegou quando a empresa ainda não tinha quem a lesse.
@@ -216,6 +218,10 @@ CRONS="
 # regra. Não instalado, a rota sai na primeira linha; sem regra ativa do
 # gatilho, não lê reserva nenhuma. Minuto 41, fora das outras varreduras.
 41 * * * *|120|api/v1/cron/hotelaria-data-da-estadia
+# OS TRABALHADORES DE IA (módulo opcional). A cada minuto: cria as rotinas no
+# horário escolhido pela pessoa e devolve à fila a execução cujo programa parou
+# de responder. Não instalado, a rota sai na primeira linha.
+* * * * *|25|api/v1/cron/trabalhadores-relogio
 "
 
 # CRONTAB_PATH é ponto de injeção do teste (tests/shell/scheduler-entrypoint.test.sh).

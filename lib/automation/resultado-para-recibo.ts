@@ -84,6 +84,7 @@ const CODIGOS_DAS_ACOES = new Set([
   "resposta_vazia",
   "roteiro_nao_iniciado",
   "same_flow",
+  "segredo_ilegivel",
   "sem_agente_publicado",
   "sem_alvo",
   "sem_compromisso",
@@ -109,6 +110,7 @@ const CODIGOS_DAS_ACOES = new Set([
   "setor_inexistente",
   "setor_manual_preservado",
   "setores_desligados",
+  "tarefa_sem_negocio",
   "telefone_da_equipe_invalido",
   "texto_vazio",
   "titular_recusou_atendimento_automatizado",
@@ -122,6 +124,7 @@ const CODIGOS_DAS_ACOES = new Set([
   "intervalo_por_contato",
   /* A ação `request_satisfaction` (pedir nota de 1 a 5): os desfechos do pedido. */
   "contato_pessoal",
+  "contato_sem_carteira",
   "contato_sem_conversa",
   "ja_pedida",
   "org_parada",

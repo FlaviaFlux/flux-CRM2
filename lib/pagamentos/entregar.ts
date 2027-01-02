@@ -16,6 +16,7 @@ import { CHANNEL_SESSION_REF_COLUMNS, getAdapter } from "@/lib/channels";
 import { ARCHIVED_AT, queryTolerantToMissingArchived } from "@/lib/channels/archived";
 import { PROVIDERS_DE_TELEFONE } from "@/lib/channels/capabilities";
 import { canalDesativado } from "@/lib/channels/desativado";
+import { mensagemIncerta } from "@/lib/channels/falha-de-envio";
 import { estadoDaJanela } from "@/lib/channels/janela";
 import { quadroDoNumero, vereditoDoNumero } from "@/lib/channels/numero-do-atendente";
 import { traduzir } from "@/lib/i18n/dicionario";
@@ -54,6 +55,8 @@ export interface ConversaDaCobranca {
   channelSessionId: string | null;
   /** O canal identifica a pessoa pelo número. */
   porTelefone: boolean;
+  /** O provider da conexão da conversa; `null` = conversa sem canal. */
+  provider: string | null;
 }
 
 interface LinhaDaConversa {
@@ -91,6 +94,7 @@ export async function prepararEntrega(
     impedimento: await impedimentoDaConversa(admin, p, c),
     channelSessionId: c.channel_session_id,
     porTelefone: (PROVIDERS_DE_TELEFONE as readonly string[]).includes(c.channel_sessions?.provider ?? ""),
+    provider: c.channel_sessions?.provider ?? null,
   };
 }
 
@@ -121,15 +125,18 @@ async function impedimentoDaConversa(
 const DIA_CIVIL = (dia: string, idioma: Idioma) =>
   new Intl.DateTimeFormat(idioma, { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" }).format(new Date(`${dia}T00:00:00Z`));
 
-/** As mensagens da cobrança, na ordem. Puro: o código que não confere não entra. */
-export const mensagensDaCobranca = (c: Cobranca, idioma: Idioma): string[] =>
-  montar(c, idioma, traduzir(c.vence_em ? "{descricao}: {valor}, para pagar até {dia}." : "{descricao}: {valor}.", idioma));
+/**
+ * As mensagens da cobrança, na ordem. Puro: o código que não confere não entra.
+ * `comprovanteAqui: false` = o canal não guarda arquivo do cliente (chat do site, Telegram).
+ */
+export const mensagensDaCobranca = (c: Cobranca, idioma: Idioma, comprovanteAqui = true): string[] =>
+  montar(c, idioma, traduzir(c.vence_em ? "{descricao}: {valor}, para pagar até {dia}." : "{descricao}: {valor}.", idioma), comprovanteAqui);
 
 /** O lembrete leva o mesmo link e o mesmo código; só a primeira frase é da empresa. */
 export const mensagensDoLembrete = (c: Cobranca, idioma: Idioma, texto: string): string[] =>
   montar(c, idioma, texto || traduzir(TEXTO_PADRAO_DO_LEMBRETE, idioma));
 
-function montar(c: Cobranca, idioma: Idioma, abertura: string): string[] {
+function montar(c: Cobranca, idioma: Idioma, abertura: string, comprovanteAqui = true): string[] {
   const codigo = c.pix_copia_e_cola && ehCodigoPix(c.pix_copia_e_cola) ? c.pix_copia_e_cola.trim() : null;
   if (!c.link_url && !codigo) return [];
   const valores = {
@@ -142,7 +149,7 @@ function montar(c: Cobranca, idioma: Idioma, abertura: string): string[] {
     preencher(abertura, valores),
     ...(c.link_url ? [preencher(traduzir("Pague por aqui: {link}", idioma), { link: c.link_url })] : []),
     ...(codigo ? [traduzir(c.link_url ? "Se preferir, copie o código Pix da próxima mensagem e cole no aplicativo do seu banco." : "Copie o código Pix da próxima mensagem e cole no aplicativo do seu banco.", idioma)] : []),
-    ...(pelaChaveDaEmpresa(c) ? [traduzir("Depois de pagar, mande o comprovante por aqui.", idioma)] : []),
+    ...(comprovanteAqui && pelaChaveDaEmpresa(c) ? [traduzir("Depois de pagar, mande o comprovante por aqui.", idioma)] : []),
   ];
   return codigo ? [linhas.join("\n"), codigo] : [linhas.join("\n")];
 }
@@ -163,7 +170,7 @@ export async function carimbarEnvio(admin: SupabaseClient, c: Cobranca): Promise
   return enviadoEm;
 }
 
-export type ResultadoDaEntrega = { enviada: true; enviadoEm: string } | { enviada: false; motivo: string | null };
+export type ResultadoDaEntrega = { enviada: true; enviadoEm: string } | { enviada: false; motivo: string | null; /** Pode ter chegado: não diga que não saiu. */ incerta?: true };
 
 /**
  * `sessao` é o cliente de quem clicou: a porta de saída aplica as regras dessa
@@ -194,7 +201,10 @@ export async function entregarCobranca(
         },
         { conversation_id: c.conversation_id, type: "text", body },
       );
-      if (m.status === "failed") return i === 0 ? { enviada: false, motivo: m.error_message ?? null } : { enviada: true, enviadoEm: enviadoEm! };
+      if (m.status === "failed") {
+        if (i > 0) return { enviada: true, enviadoEm: enviadoEm! };
+        return { enviada: false, motivo: m.error_message ?? null, ...(mensagemIncerta(m) ? { incerta: true as const } : {}) };
+      }
       if (i === 0) {
         enviadoEm = await carimbarEnvio(admin, c);
         await assumirConversaAposEnvio({
