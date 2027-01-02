@@ -3,19 +3,24 @@
  * quem decide o valor é o servidor: preço do catálogo ou total da proposta
  * aceita. Valor combinado na conversa, ou agente freado, vira sugestão para uma
  * pessoa. O link e o código nunca voltam ao modelo: quem os entrega é o sistema.
+ *
+ * Sem conta, ou com a recusa certa do meio de pagamento, cobra pela chave Pix que a
+ * empresa cadastrou. Gateway que não respondeu NÃO cai na chave: a cobrança pode
+ * existir lá, e o cliente pagaria duas vezes. Conta de teste também não: a chave é real.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { Actor } from "@/lib/api/handlers/types";
+import { canalGuardaAnexoDoCliente } from "@/lib/channels/capabilities";
 import { comercialExigeHumanoViaSupabase } from "@/lib/escalacao/assunto-comercial";
 import { idiomaDoAviso } from "@/lib/i18n/idioma-do-aviso";
 import { logger } from "@/lib/logger";
 import { MOEDA_PADRAO, formatCents } from "@/lib/money";
 
 import { lerAjustes } from "./ajustes";
-import { avisarSobreCobranca } from "./avisos";
-import { COLUNAS_DA_COBRANCA, PIX_DA_EMPRESA, TABELA_DE_COBRANCAS, FalhaDaCobranca, type Cobranca } from "./cobranca";
-import { criarCobranca, type MotivoDaRecusaDaCobranca } from "./cobrar";
+import { avisarSobreCobranca, avisarSobreConta } from "./avisos";
+import { COLUNAS_DA_COBRANCA, PIX_DA_EMPRESA, TABELA_DE_COBRANCAS, FalhaDaCobranca, pelaChaveDaEmpresa, type Cobranca } from "./cobranca";
+import { criarCobranca, type MotivoDaRecusaDaCobranca, type PedidoDaCobranca, type ResultadoDaCobranca } from "./cobrar";
 import { contaAtiva } from "./conta";
 import { hojeNaEmpresa } from "./dia";
 import { carimbarEnvio, mensagensDaCobranca, prepararEntrega, type MotivoDeNaoEnviar } from "./entregar";
@@ -82,6 +87,11 @@ const FRASE_DA_RECUSA: Record<MotivoDaRecusaDaCobranca, string> = {
   sugestao_ja_decidida: "A equipe já decidiu esta cobrança. " + COM_A_EQUIPE,
 };
 
+/** Nada existe no gateway, e o cliente não tem o que corrigir. */
+const CAI_NA_CHAVE: ReadonlySet<string> = new Set<MotivoDaRecusaDaCobranca>(["sem_conta", "conta_nao_abre", "chave_recusada", "gateway_fora", "gateway_recusou", "valor_abaixo_do_minimo"]);
+/** As que não passam sozinhas: alguém precisa olhar a conta. */
+const PEDEM_A_EQUIPE: ReadonlySet<string> = new Set<MotivoDaRecusaDaCobranca>(["conta_nao_abre", "chave_recusada", "gateway_recusou"]);
+
 interface Resolvido {
   valorCents: number;
   descricao: string;
@@ -91,17 +101,24 @@ interface Resolvido {
   soSugere: boolean;
 }
 
-export async function solicitarPagamento(admin: SupabaseClient, p: PedidoDaIa): Promise<RespostaAoModelo> {
+/** O pedido com o que a conversa diz do canal: `comprovanteAqui` = o canal guarda o arquivo do cliente. */
+type PedidoNoCanal = PedidoDaIa & { comprovanteAqui: boolean };
+
+export async function solicitarPagamento(admin: SupabaseClient, pedidoDaIa: PedidoDaIa): Promise<RespostaAoModelo> {
+  let p: PedidoNoCanal = { ...pedidoDaIa, comprovanteAqui: true };
   if (await comercialExigeHumanoViaSupabase(admin, p.organizationId)) {
     return recusa("valores_com_a_equipe", "Nesta empresa, valores e negociação são com a equipe. " + COM_A_EQUIPE);
   }
-  const conta = await contaAtiva(admin, p.organizationId);
-  if (!conta) return recusa("sem_conta", FRASE_DA_RECUSA.sem_conta);
+  const [conta, ajustes] = await Promise.all([contaAtiva(admin, p.organizationId), lerAjustes(admin, p.organizationId)]);
+  if (!conta && !ajustes.pix) return recusa("sem_conta", FRASE_DA_RECUSA.sem_conta);
   const entrega = await prepararEntrega(admin, { organizationId: p.organizationId, conversationId: p.conversationId, userId: null });
   if (!entrega || entrega.contactId !== p.contactId) return recusa("fora_da_conversa", "Só dá para cobrar o cliente desta conversa.");
   if (entrega.impedimento) return recusa(entrega.impedimento, `Não dá para cobrar aqui: ${FRASE_DO_IMPEDIMENTO[entrega.impedimento]} ${COM_A_EQUIPE}`);
-  // ponytail: só canal que identifica a pessoa pelo número; vira escolha por canal quando uma empresa pedir.
-  if (!entrega.porTelefone) return recusa("canal_sem_numero", "Neste canal a cobrança é feita pela equipe. " + COM_A_EQUIPE);
+  // Sem número, quem escreve é um visitante que ninguém identificou: no chat do site só sai o que
+  // tem preço no catálogo, que é público. Proposta mostraria o total de outra pessoa.
+  if (!entrega.porTelefone && p.oque.tipo !== "itens") return recusa("canal_sem_numero", "Neste canal a cobrança é feita pela equipe. " + COM_A_EQUIPE);
+
+  p = { ...p, comprovanteAqui: canalGuardaAnexoDoCliente(entrega.provider) };
 
   // Uma cobrança por mensagem do cliente: a reexecução do turno cai na mesma chave.
   const pedidaNa = await ultimaDoCliente(admin, p);
@@ -125,7 +142,7 @@ export async function solicitarPagamento(admin: SupabaseClient, p: PedidoDaIa): 
       leadId: r.leadId ?? null,
       propostaId: r.propostaId,
       agentId: p.agentId,
-      provedor: conta.provider,
+      provedor: conta?.provider ?? PIX_DA_EMPRESA,
       valorCents: r.valorCents,
       descricao: r.descricao,
       chave: `ia-sugestao:${pedidaNa}`,
@@ -133,12 +150,11 @@ export async function solicitarPagamento(admin: SupabaseClient, p: PedidoDaIa): 
     return {
       situacao: "a_equipe_confirma",
       ...(r.soSugere ? {} : { valor_cents: r.valorCents }),
-      mensagem: `Uma pessoa da equipe vai confirmar a cobrança de ${valor} e enviar o link nesta conversa. Diga isso ao cliente, sem dizer que vai chamar ou passar para alguém. Não diga que o link já foi enviado.`,
+      mensagem: `Uma pessoa da equipe vai confirmar a cobrança de ${valor} e enviar a forma de pagar nesta conversa. Diga isso ao cliente, sem dizer que vai chamar ou passar para alguém. Não diga que ela já foi enviada.`,
     };
   }
 
-  const ajustes = await lerAjustes(admin, p.organizationId);
-  const criada = await criarCobranca(admin, {
+  const pedido: PedidoDaCobranca = {
     organizationId: p.organizationId,
     conversationId: p.conversationId,
     contactId: p.contactId,
@@ -148,7 +164,7 @@ export async function solicitarPagamento(admin: SupabaseClient, p: PedidoDaIa): 
     venceEm: somarDias(await hojeNaEmpresa(admin, p.organizationId), ajustes.prazo_dias),
     venceSozinha: true,
     // Item avulso só registra: pagar um item não prova que o negócio inteiro fechou.
-    aoPagar: r.propostaId && conta.mode !== "teste" ? "ganhar_negocio" : "so_registrar",
+    aoPagar: r.propostaId && conta?.mode !== "teste" ? "ganhar_negocio" : "so_registrar",
     documento: p.documento,
     chaveDeIdempotencia: `ia:${pedidaNa}`,
     origem: "ia",
@@ -157,7 +173,8 @@ export async function solicitarPagamento(admin: SupabaseClient, p: PedidoDaIa): 
     criadoPorUserId: null,
     ator: p.ator,
     requestId: p.requestId,
-  });
+  };
+  const criada = await criarPorOndeDer(admin, pedido, ajustes.pix !== null && conta?.mode !== "teste");
   if (!criada.ok) {
     if (criada.motivo === "ainda_criando") return demorando(criada.cobranca);
     return recusa(criada.motivo, FRASE_DA_RECUSA[criada.motivo]);
@@ -167,6 +184,29 @@ export async function solicitarPagamento(admin: SupabaseClient, p: PedidoDaIa): 
     return recusa("ja_cobrou_nesta_mensagem", `Já saiu uma cobrança de ${formatCents(c.valor_cents, c.moeda)} em resposta a esta mensagem do cliente. Para cobrar outra coisa, espere ele responder.`);
   }
   return entregarAoCliente(admin, p, c);
+}
+
+async function criarPorOndeDer(admin: SupabaseClient, pedido: PedidoDaCobranca, temChave: boolean): Promise<ResultadoDaCobranca> {
+  const pelaChave: PedidoDaCobranca = { ...pedido, pelaChaveDaEmpresa: true, chaveDeIdempotencia: `${pedido.chaveDeIdempotencia}:chave` };
+  // Esta mensagem já saiu pela chave: tentar o gateway de novo abriria a segunda cobrança dela.
+  if (await jaSaiuPelaChave(admin, pelaChave)) return criarCobranca(admin, pelaChave);
+  const r = await criarCobranca(admin, pedido);
+  if (r.ok || r.motivo === "ainda_criando") return r;
+  // `gateway_recusou` sem código é a que ficou sem resposta e a conferência encerrou: a equipe já foi avisada lá.
+  if (PEDEM_A_EQUIPE.has(r.motivo) && !(r.motivo === "gateway_recusou" && !r.detalhe?.codigo)) {
+    await avisarSobreConta(admin, pedido.organizationId, {
+      titulo: "O meio de pagamento recusou uma cobrança da IA",
+      corpo: "Motivo informado: {codigo}. Abra Receber pagamentos e confira a conta.",
+      valores: { codigo: r.detalhe?.codigo ?? r.motivo },
+    });
+  }
+  return temChave && CAI_NA_CHAVE.has(r.motivo) ? criarCobranca(admin, pelaChave) : r;
+}
+
+async function jaSaiuPelaChave(admin: SupabaseClient, p: PedidoDaCobranca): Promise<boolean> {
+  const { data, error } = await admin.from(TABELA_DE_COBRANCAS).select("id").eq("organization_id", p.organizationId).eq("chave_de_idempotencia", p.chaveDeIdempotencia).maybeSingle();
+  if (error) throw new FalhaDaCobranca("cobrança ilegível pela chave", error.code);
+  return data !== null;
 }
 
 /** A conferência periódica a reencontra e avisa a equipe, que manda o link. */
@@ -190,7 +230,7 @@ async function ultimaDoCliente(admin: SupabaseClient, p: PedidoDaIa): Promise<st
   return (data as { id: string } | null)?.id ?? null;
 }
 
-async function resolver(admin: SupabaseClient, p: PedidoDaIa): Promise<Resolvido | RespostaAoModelo> {
+async function resolver(admin: SupabaseClient, p: PedidoNoCanal): Promise<Resolvido | RespostaAoModelo> {
   if (p.oque.tipo === "valor_combinado") {
     return { valorCents: p.oque.valorCents, descricao: p.oque.descricao, leadId: undefined, propostaId: null, soSugere: true };
   }
@@ -225,7 +265,7 @@ async function daLoja(admin: SupabaseClient, organizationId: string, itens: read
   return { valorCents, descricao: nomes.join(", ").slice(0, 200), leadId: undefined, propostaId: null, soSugere: false };
 }
 
-async function daProposta(admin: SupabaseClient, p: PedidoDaIa): Promise<Resolvido | RespostaAoModelo> {
+async function daProposta(admin: SupabaseClient, p: PedidoNoCanal): Promise<Resolvido | RespostaAoModelo> {
   const { data, error } = await admin
     .from("crm_proposals")
     .select("id, lead_id, titulo, total_cents, moeda, lead:crm_leads!inner(status)")
@@ -297,10 +337,10 @@ async function abertaIgual(admin: SupabaseClient, p: PedidoDaIa, r: Resolvido): 
   return (data as unknown as Cobranca | null) ?? null;
 }
 
-async function entregarAoCliente(admin: SupabaseClient, p: PedidoDaIa, c: Cobranca): Promise<RespostaAoModelo> {
+async function entregarAoCliente(admin: SupabaseClient, p: PedidoNoCanal, c: Cobranca): Promise<RespostaAoModelo> {
   const valor = formatCents(c.valor_cents, c.moeda);
   if (c.status !== "pendente") return recusa("cobranca_encerrada", `A cobrança de ${valor} pedida nesta mensagem não está mais aberta. ${COM_A_EQUIPE}`);
-  const textos = mensagensDaCobranca(c, await idiomaDoAviso(admin, p.organizationId));
+  const textos = mensagensDaCobranca(c, await idiomaDoAviso(admin, p.organizationId), p.comprovanteAqui);
   let saiu = false;
   try {
     saiu = textos.length > 0 && (await p.entregar(c.id, textos));
@@ -310,6 +350,21 @@ async function entregarAoCliente(admin: SupabaseClient, p: PedidoDaIa, c: Cobran
   }
   if (saiu) {
     await carimbarEnvio(admin, c);
+    if (pelaChaveDaEmpresa(c)) {
+      if (c.enviado_em === null) {
+        await avisarSobreCobranca(admin, c.organization_id, c.id, {
+          titulo: "A IA cobrou {valor} pela chave Pix da empresa",
+          corpo: "O sistema não fica sabendo quando este Pix cai. Confira o extrato e marque a cobrança como paga.",
+          valores: { valor },
+          severity: "info",
+        });
+      }
+      return {
+        situacao: "a_caminho",
+        valor_cents: c.valor_cents,
+        mensagem: `O sistema está enviando ao cliente o código Pix de ${valor}. Não escreva código nem chave: diga só que está enviando, em uma frase curta. Quem confirma este pagamento é uma pessoa da equipe: nunca diga que ele foi recebido, nem se o cliente mandar o comprovante.`,
+      };
+    }
     return {
       situacao: "a_caminho",
       valor_cents: c.valor_cents,

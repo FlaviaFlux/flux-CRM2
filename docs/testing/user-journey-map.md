@@ -4441,8 +4441,22 @@ linha só. Regra única em `lib/escalacao/modelo-do-aviso.ts`. Spec:
 
 Não provado: a entrega real no celular por um número oficial de verdade (precisa de um modelo
 aprovado pela plataforma); o comando RESPONDER/PERGUNTAR por esse número, que segue fora do
-escopo; e os avisos de proposta, de agendamento e de passagem para humano, que dividem a conexão
-do aviso de caso e continuam exigindo texto livre.
+escopo; e os avisos de proposta e de passagem para humano, que dividem a conexão do aviso de caso
+e continuam exigindo texto livre.
+
+**O mesmo para o aviso de agendamento ao dono (2026-12-27).** Desde a 9812, Agenda › Avisos aceita
+o número que só manda modelo aprovado: o aviso de horário marcado, remarcado ou cancelado, o resumo
+das 7h, o lembrete antes do horário e o teste saem dentro de um modelo de UMA variável
+(`config_aviso_de_agendamento.modelo_id`); com "usar o número do aviso de caso" e sem escolha própria,
+vale o modelo do aviso de caso. Spec: `tests/e2e/aviso-de-agendamento-pelo-numero-oficial.spec.ts`
+(sem rede: o teste passa da barreira do canal e para no endereço público da bancada). As recusas por
+organização e papel estão em `tests/invariants/aviso-de-agendamento-por-modelo-escrita.test.ts`.
+
+**Evidência** (PNG em `evidence/aviso-de-agendamento-pelo-numero-oficial/`):
+- `evidence/aviso-de-agendamento-pelo-numero-oficial/10-oficial-com-modelo.png`
+- `evidence/aviso-de-agendamento-pelo-numero-oficial/20-salvo.png`
+- `evidence/aviso-de-agendamento-pelo-numero-oficial/30-teste-passa-do-canal.png`
+- `evidence/aviso-de-agendamento-pelo-numero-oficial/40-telefone.png`
 
 ## Cold Call: ligar para uma lista de leads, um por vez (2026-11-03)
 
@@ -5134,3 +5148,131 @@ ADR-0009, Entregas 1 a 6. Telas: Configurações › Receber pagamentos, a conve
 | J84.16 | Ligar o lembrete com uma cobrança que vence hoje | P0 | Desligado, nada sai; ligado, sai o texto e o código, uma vez só, mesmo com a rodada repetida |
 | J84.17 | Escolher "Cobrança enviada" como gatilho do follow-up | P1 | A opção aparece com o módulo ligado e continua salva ao recarregar |
 | J84.7 | As telas em 390 px | P1 | Nada rola para o lado; o item Cobrar tem 44 px de altura |
+
+## J86 — Saber o que falta para o agente atender `[P0]` (2026-12-26)
+
+Quem compra sozinho não tem ninguém para dizer que o número nasce em modo de teste. O guia
+(`/app/primeiros-passos`, com o progresso no topo nos primeiros 30 dias) lê cada passo do banco.
+Achado: a primeira versão era uma faixa em toda tela, e tirava 47px — em 900px o menu voltava a rolar
+(`navegacao.spec.ts` acusou). No computador o aviso passou para dentro do topo; a faixa ficou só no celular.
+Spec: `tests/e2e/guia-de-primeiros-passos.spec.ts`.
+
+| Caso | Spec | Estado |
+|---|---|---|
+| Empresa nova em espanhol, com número conectado em modo de teste: o topo diz "1 de 5" e leva ao guia; "Libere a IA" segue pendente | `tests/e2e/guia-de-primeiros-passos.spec.ts` | CI |
+| Liberar o atendimento em Conexões marca o passo sozinho | idem | CI |
+| No celular é uma faixa; ocultar vale para a empresa nas duas formas e sobrevive à recarga; o guia continua no menu | idem | CI |
+| 390 px sem transbordar e botões com 44 px | idem | CI |
+| Canal caído não conta; os opcionais não seguram o guia; leitura que falha não vira guia vazio | `lib/onboarding/guia-de-inicio.test.ts` | unit |
+
+**Evidência** (PNG em `evidence/primeiros-passos/`):
+- `evidence/primeiros-passos/aviso-no-topo.png`
+- `evidence/primeiros-passos/faixa-celular.png`
+- `evidence/primeiros-passos/guia.png`
+- `evidence/primeiros-passos/guia-celular.png`
+
+## J87 — O dono da instalação escolhe os modelos de IA que o plano inclui `[P1]` (2026-12-29)
+
+O dono vende o plano e paga a IA; um cliente que troca o modelo do agente por um mais caro esgota o teto do plano antes do
+fim do mês. Telas: Administração › Cobrança › Planos, a página da empresa em Administração e o editor do agente. Spec:
+`tests/e2e/modelos-do-plano.spec.ts`, **fora do CI** porque o servidor tem de nascer com uma chave de IA (pode ser falsa; a
+receita está no cabeçalho dela).
+
+| Caso | O quê | Prioridade | Esperado | Prova |
+|---|---|---|---|---|
+| J87.1 | O dono marca os modelos em Planos | P1 | Salva e mostra quantos estão marcados; sem nenhum marcado, qualquer modelo vale | a spec · `components/admin/cobranca/ModelosDeIa.test.tsx` |
+| J87.2 | A empresa abre o seletor de modelo do agente | P1 | Os que o plano não paga dizem "Pede chave própria" | a spec |
+| J87.3 | A empresa publica com um deles | P0 | Recusado com o motivo na tela, e nada vai ao ar | a spec · `tests/unit/modelo-fora-do-plano-e-recusado-nas-portas.test.ts` (também testar, painel de provedores e padrão da empresa) |
+| J87.4 | O dono libera o modelo só para aquela empresa | P1 | A mesma publicação passa | a spec · `app/api/v1/admin/tenants/[id]/modelos/route.test.ts` |
+| J87.5 | Chave própria, empresa isenta, cobrança desligada ou agente que já atende com o modelo | P1 | Nada muda | `lib/ai/modelos-do-plano/regra.test.ts` |
+
+**Não provado:** uma chamada real de IA com o modelo liberado.
+
+**Evidência** (PNG em `evidence/modelos-do-plano/`):
+- `evidence/modelos-do-plano/1-modelos-dos-planos.png`
+- `evidence/modelos-do-plano/2-seletor-da-empresa.png`
+- `evidence/modelos-do-plano/3-publicar-recusado.png`
+- `evidence/modelos-do-plano/4-so-para-esta-empresa.png`
+
+## J88 — Trabalhadores de IA: montar a operação, analisar, corrigir, aplicar um lote e o dia a dia `[P1]` (2026-12-30)
+
+Módulo opcional `trabalhadores` (migrations 9842 e 9853). Telas em `/app/trabalhadores` e Configurações › Configurar trabalhadores.
+Mapa vivo: [`docs/architecture/trabalhadores.architecture.json`](../architecture/trabalhadores.architecture.json).
+
+As cinco specs usam um executor de teste que fala o protocolo de verdade: o que o trabalhador pensaria é roteirizado. O teste
+do agente antes de publicar (J88.3) roda pelo motor do produto contra um fornecedor de IA local, de respostas fixas
+(`tests/e2e/fixtures/ia-falsa.ts`). Nenhum fornecedor de verdade é chamado. Capturas em `evidence/trabalhadores/`.
+
+Para percorrer J88.1 a J88.4 à mão, `pnpm demo:trabalhadores` ([guia](../runbooks/trabalhadores.md)) deixa as duas empresas fictícias prontas.
+
+| Caso | O quê | Prioridade | Esperado | Onde |
+|---|---|---|---|---|
+| J88.1 | Empresa vazia: conectar a conta de teste, usar o modelo Montador para clínicas, pedir, ler e aprovar | P1 | Nada existe antes da aprovação; depois, funil, agenda, retorno e agente pausado | spec `trabalhadores-montar-operacao` |
+| J88.2 | A mesma pergunta por amostra, completa e só com o que chegou de novo | P1 | A tela diz quantas conversas foram lidas e quantas ficaram de fora; a prova abre a conversa | spec `trabalhadores-analise` |
+| J88.3 | De um achado sai a correção, o pedido de ajuste, o teste lado a lado, a aprovação e o desfazer | P1 | Vai ao ar o conteúdo exato que a pessoa leu, e volta ao que era; a proposta rejeitada não muda nada | spec `trabalhadores-correcao` |
+| J88.4 | Lote de negócios com exclusões e a tela fechada no meio | P1 | Quem pediu para não receber, quem respondeu e quem a pessoa tirou ficam de fora; nenhuma tarefa repetida; o resultado é medido depois | spec `trabalhadores-lote-de-negocios` |
+| J88.5 | Melhorar o próprio sistema, sem ninguém na equipe | P1 | A tarefa nasce, aparece "Com você", e não há "Pedir ajuste" nem espera de fila | `tests/unit/trabalhadores-telas-e-rotas.test.tsx` |
+| J88.6 | Pedir a um trabalhador que usa a conta de outra pessoa | P1 | A recusa diz que só quem conectou a conta pode fazer isso, e o nome da pessoa | `tests/unit/trabalhadores-nucleo.test.ts`; `tests/invariants/trabalhadores-rotas.test.ts` |
+| J88.7 | Virar rotina de negócio parado ou orçamento sem resposta | P1 | A rotina olha mais dias do que o acontecimento espera, até o limite de 90 | `tests/invariants/trabalhadores-rotas.test.ts` |
+| J88.8 | Uma pergunta que não pode piorar piora no teste | P1 | A aprovação fica segurada; quem gerencia vê e não libera; um administrador libera escrevendo o motivo | spec `trabalhadores-correcao` |
+| J88.9 | Publicar o retorno, colocar negócios nele e deixar o tempo passar | P1 | São duas aprovações; quem respondeu fica de fora com o motivo; nada anda antes da hora, e depois a tela do retorno mostra o passo | spec `trabalhadores-montar-operacao` |
+| J88.10 | Criar uma rotina, conferir as próximas vezes, simular e deixar rodar | P1 | A primeira vez cria a tarefa; a seguinte é pulada, com o motivo no histórico | spec `trabalhadores-dia-a-dia` |
+| J88.11 | Quadro: buscar, filtrar, pausar, retomar e cancelar | P1 | A tarefa muda de coluna e o filtro mostra só o que promete | spec `trabalhadores-dia-a-dia` |
+| J88.12 | Equipe: editar, copiar, exportar e importar | P1 | O arquivo não leva nada da empresa; o importado chega parado | spec `trabalhadores-dia-a-dia` |
+| J88.13 | A internet cai com a tarefa aberta | P1 | O passo a passo anda sozinho e se atualiza quando a rede volta, sem recarregar | spec `trabalhadores-dia-a-dia` |
+| J88.14 | Entrar como gerente e como atendente | P1 | Cada papel vê só o que pode | spec `trabalhadores-dia-a-dia` |
+| J88.15 | Celular de 390 px, e criar e cancelar uma tarefa só pelo teclado | P1 | Nenhuma das nove telas rola para o lado (0 px de sobra, medido); o teclado alcança cada passo, da criação ao cancelamento | spec `trabalhadores-dia-a-dia` |
+| J88.16 | A demonstração inteira pela tela, e depois `--apagar` | P1 | As duas empresas aparecem, as experiências funcionam e nada fica no banco | percorrida pela tela em 2026-12-30 |
+| J88.17 | A conta chega ao limite com a tarefa rodando; outra conta vence com uma rotina ligada | P1 | A tarefa diz até quando espera e continua sozinha, sem caixa de falha; a rotina não cria tarefa e pede para reconectar; o mesmo em 390 px | spec `trabalhadores-dia-a-dia` |
+| J88.18 | O trabalhador pede um teste e para | P1 | A tarefa diz que espera o teste, volta sozinha quando ele termina e diz por quê; a proposta continua aberta para decidir | spec `trabalhadores-correcao` |
+
+**Não provado pela tela:** as specs ainda não rodaram no CI com esta versão; nenhum caso usou um modelo de IA de verdade; e nenhuma mensagem do retorno saiu por um WhatsApp real.
+
+## J89 — Cobrar pelo Polar, em dólar, com teste grátis `[P0]` (2026-12-21)
+
+Quarto provedor da cobrança do revendedor, para quem vende a empresas fora do Brasil e cobra cartão
+em dólar (o Polar é merchant of record). Cobre só o que muda com o Polar; régua, suspensão e hub são
+os da J43. Spec: `tests/e2e/cobranca-polar.spec.ts`, contra o dialeto `/polar/v1` do dublê
+(`tests/e2e/fixtures/provedor-de-cobranca-polar.ts`).
+
+| Caso | Spec | Estado |
+|---|---|---|
+| O dono escolhe Polar na Conexão, o Ambiente Sandbox, e cola o token de organização. Token fora do formato `polar_oat_` é recusado antes do provedor. Conectado: selo MODO DE TESTE, só os 4 últimos, token e segredo cifrados, UM webhook criado pela API com a URL e os eventos do sistema | `tests/e2e/cobranca-polar.spec.ts` | CI |
+| Com o Polar conectado, plano em real é recusado ("o Polar cobra só em dólar"); plano em USD é salvo | idem | CI |
+| Assinar no teste grátis abre o checkout do Polar com os dias que faltam, arredondados para cima ("3 dias grátis, depois US$ 49.90."), cria UM produto privado por plano e volta com "1ª cobrança agendada" | idem | CI |
+| O aviso do Polar (Standard Webhooks, `v1,`) só acorda a leitura; aviso forjado leva 401. Cobrado: "Em dia". "Gerenciar pagamento" abre o portal do cliente do Polar | idem | CI |
+| O adaptador: troca de plano na renovação seguinte, link que não expira pela API, e-mail recusado pelo Polar (domínio que não recebe correio) com recusa clara, e-mail que já assina outra empresa | `lib/cobranca/provedores/polar.test.ts`, `app/api/v1/cobranca/assinatura/checkout/route.test.ts` | unit |
+| O sandbox real: token, webhook com segredo `whsec_`, cliente por `external_id`, produto privado, checkout com teste grátis pago (pedido de US$ 0), troca agendada, portal, ajuste e cancelar no fim | `scripts/smoke-polar.ts` | fora do CI (token do dono); medido em 21/12/2026 |
+
+**Não coberto pela tela:** a primeira cobrança de um cartão real no fim do teste. O aviso entregue pelo
+Polar REAL a uma instalação https foi medido fora do CI: 17 avisos aceitos pela assinatura entre 21 e
+24/12/2026, e um aviso forjado recusado.
+
+**Evidência** (PNG em `evidence/cobranca-polar/`):
+- `evidence/cobranca-polar/conexao-polar-modo-de-teste.png`
+- `evidence/cobranca-polar/planos-polar-em-dolar.png`
+- `evidence/cobranca-polar/checkout-polar.png`
+- `evidence/cobranca-polar/billing-polar-cobranca-agendada.png`
+- `evidence/cobranca-polar/billing-polar-em-dia.png`
+
+## J85 — Comprar pelo site antes de ter conta `[P0]` (2026-12-22)
+
+O botão do site do revendedor vai direto ao pagamento (`/comprar`); a empresa nasce do pagamento
+confirmado (`/compra` ou o aviso do provedor, o que chegar antes) e a pessoa entra pelo e-mail de criar
+a senha. Só com provedor que venda sem cliente prévio (hoje, o Polar). Spec: o passo 6 de
+`tests/e2e/cobranca-polar.spec.ts`.
+
+| Caso | Spec | Estado |
+|---|---|---|
+| O dono copia o link de compra do plano visível; o visitante em `es-MX` abre, vê os 7 dias grátis, paga e lê "Tu cuenta está lista". Nasce UMA empresa em espanhol, pesos mexicanos e fuso da Cidade do México, com a assinatura em teste ligada ao cliente do Polar | `tests/e2e/cobranca-polar.spec.ts` | CI |
+| Pagar não abre sessão: `/app` ainda manda ao login. Com o link do e-mail a pessoa cria a senha, entra e cai no assistente | idem | CI |
+| Pagar com o e-mail de quem já tem conta não cria empresa e explica o que acontece | idem | CI |
+| Página e aviso juntos não duplicam empresa nem e-mail; aba fechada; e-mail que não sai; empresa apagada que volta a comprar; plano que só o dono atribui | `lib/cobranca/compra-direta.test.ts`, `app/api/v1/webhooks/cobranca/[provedor]/route.test.ts` | unit |
+
+**Não coberto pela tela:** o e-mail chegando (este ambiente não tem servidor de e-mail; o link é o
+mesmo, com token de verdade) e o pagamento no Polar real.
+
+**Evidência** (PNG em `evidence/cobranca-polar/`):
+- `evidence/cobranca-polar/compra-conta-pronta.png`
+- `evidence/cobranca-polar/compra-assistente-de-inicio.png`
+- `evidence/cobranca-polar/compra-email-ja-tem-conta.png`
